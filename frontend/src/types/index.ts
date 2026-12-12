@@ -1,3 +1,26 @@
+export interface UserProfile {
+  id: string;
+  email: string;
+  full_name: string;
+  preferred_language: string;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: "bearer";
+  user: UserProfile;
+}
+
+export interface WorkspaceItem {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string;
+  pinecone_namespace: string;
+  source_count: number;
+}
+
 export interface SourceItem {
   id: string;
   workspace_id: string;

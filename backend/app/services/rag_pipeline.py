@@ -35,7 +35,12 @@ def _build_groq_llm() -> ChatGroq:
     )
 
 
-async def _ensure_session(workspace_id: str, session_id: Optional[str], response_language: str) -> str:
+async def _ensure_session(
+    workspace_id: str,
+    user_id: str,
+    session_id: Optional[str],
+    response_language: str,
+) -> str:
     db = mongo_manager.db
     if session_id:
         existing = await db["chat_sessions"].find_one({"_id": session_id, "workspace_id": workspace_id})
@@ -48,7 +53,7 @@ async def _ensure_session(workspace_id: str, session_id: Optional[str], response
         {
             "_id": new_id,
             "workspace_id": workspace_id,
-            "user_id": "usr_default",
+            "user_id": user_id,
             "title": "PDF Multimodal Session",
             "response_language": response_language,
             "created_at": now,
@@ -58,7 +63,7 @@ async def _ensure_session(workspace_id: str, session_id: Optional[str], response
     return new_id
 
 
-async def execute_rag_query(req: ChatQueryRequest) -> ChatQueryResponse:
+async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryResponse:
     """
     Executes the Multimodal RAG pipeline over REST:
     1. Embed query via NVIDIA nemotron-3.5-embed-8b
@@ -76,7 +81,7 @@ async def execute_rag_query(req: ChatQueryRequest) -> ChatQueryResponse:
         raise ValueError(f"Workspace {req.workspace_id} not found")
     namespace = workspace["pinecone_namespace"]
 
-    session_id = await _ensure_session(req.workspace_id, req.session_id, req.response_language)
+    session_id = await _ensure_session(req.workspace_id, user_id, req.session_id, req.response_language)
     now = datetime.now(timezone.utc)
     user_msg_id = f"msg_{uuid.uuid4().hex[:16]}"
 
@@ -84,6 +89,7 @@ async def execute_rag_query(req: ChatQueryRequest) -> ChatQueryResponse:
         "_id": user_msg_id,
         "session_id": session_id,
         "workspace_id": req.workspace_id,
+        "user_id": user_id,
         "role": "user",
         "content": req.question,
         "retrieved_chunks": [],
@@ -210,6 +216,7 @@ async def execute_rag_query(req: ChatQueryRequest) -> ChatQueryResponse:
         "_id": asst_msg_id,
         "session_id": session_id,
         "workspace_id": req.workspace_id,
+        "user_id": user_id,
         "role": "assistant",
         "content": answer_text,
         "retrieved_chunks": [c.model_dump() for c in retrieved_chunks],

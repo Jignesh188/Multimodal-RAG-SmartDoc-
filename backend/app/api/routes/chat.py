@@ -4,9 +4,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.database import mongo_manager
+from app.core.security import get_current_user
 from app.models.schemas import (
     ChatMessageOut,
     ChatQueryRequest,
@@ -47,22 +48,34 @@ def _to_message_out(doc: dict[str, Any]) -> ChatMessageOut:
 
 
 @router.get("/sessions", response_model=list[ChatSessionOut])
-async def list_sessions(workspace_id: str = "ws_default") -> list[ChatSessionOut]:
+async def list_sessions(
+    workspace_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[ChatSessionOut]:
     db = mongo_manager.db
-    cursor = db["chat_sessions"].find({"workspace_id": workspace_id}).sort("updated_at", -1)
+    cursor = db["chat_sessions"].find(
+        {"workspace_id": workspace_id, "user_id": current_user["_id"]}
+    ).sort("updated_at", -1)
     docs = await cursor.to_list(length=50)
     return [_to_session_out(d) for d in docs]
 
 
 @router.post("/sessions", response_model=ChatSessionOut, status_code=201)
-async def create_session(payload: ChatSessionCreate) -> ChatSessionOut:
+async def create_session(
+    payload: ChatSessionCreate,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> ChatSessionOut:
     db = mongo_manager.db
+    ws = await db["workspaces"].find_one({"_id": payload.workspace_id, "user_id": current_user["_id"]})
+    if not ws:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+
     ses_id = f"ses_{uuid.uuid4().hex[:16]}"
     now = datetime.now(timezone.utc)
     doc = {
         "_id": ses_id,
         "workspace_id": payload.workspace_id,
-        "user_id": "usr_default",
+        "user_id": current_user["_id"],
         "title": payload.title,
         "response_language": payload.response_language,
         "created_at": now,
@@ -73,18 +86,32 @@ async def create_session(payload: ChatSessionCreate) -> ChatSessionOut:
 
 
 @router.get("/sessions/{session_id}/messages", response_model=list[ChatMessageOut])
-async def get_session_messages(session_id: str) -> list[ChatMessageOut]:
+async def get_session_messages(
+    session_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[ChatMessageOut]:
     db = mongo_manager.db
+    ses = await db["chat_sessions"].find_one({"_id": session_id, "user_id": current_user["_id"]})
+    if not ses:
+        raise HTTPException(status_code=404, detail="Session not found.")
     cursor = db["chat_messages"].find({"session_id": session_id}).sort("created_at", 1)
     docs = await cursor.to_list(length=200)
     return [_to_message_out(d) for d in docs]
 
 
 @router.post("/query", response_model=ChatQueryResponse)
-async def query_rag(payload: ChatQueryRequest) -> ChatQueryResponse:
+async def query_rag(
+    payload: ChatQueryRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> ChatQueryResponse:
+    db = mongo_manager.db
+    ws = await db["workspaces"].find_one({"_id": payload.workspace_id, "user_id": current_user["_id"]})
+    if not ws:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+
     try:
-        return await execute_rag_query(payload)
+        return await execute_rag_query(payload, user_id=current_user["_id"])
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=429 if "Rate limit" in str(exc) else 400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

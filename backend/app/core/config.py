@@ -25,20 +25,29 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    # JWT Authentication
+    JWT_SECRET_KEY: str = "smartdoc-dev-secret-change-in-production"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_MINUTES: int = 1440
+
     # Storage paths
     UPLOAD_DIR: str = str(BACKEND_DIR / "uploads")
     EXTRACTED_IMAGES_DIR: str = str(BACKEND_DIR / "extracted_images")
     LOG_DIR: str = str(BACKEND_DIR / "logs")
 
-    # Groq Reasoning & Vision Models
+    # Groq Reasoning Model
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-20b"
-    GROQ_VISION_MODEL: str = "meta-llama/llama-4-scout-17b-16e-instruct"
 
     # NVIDIA NIM Embeddings
     NVIDIA_API_KEY: str = ""
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
     NVIDIA_EMBED_MODEL: str = "nvidia/nemotron-3.5-embed-8b"
+
+    # OpenRouter Vision Model
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    OPENROUTER_VISION_MODEL: str = "nvidia/nemotron-3.5-super-vl:free"
 
     # MongoDB Atlas
     MONGODB_URI: str = "mongodb://localhost:27017"
@@ -53,7 +62,7 @@ class Settings(BaseSettings):
 
     # Concurrency, Chunking & RAG Tuning
     MAX_CONCURRENT_INGESTIONS: int = 3
-    MAX_CONCURRENT_IMAGE_CAPTIONS: int = 4
+    MAX_CONCURRENT_IMAGE_CAPTIONS: int = 1
     EMBEDDING_BATCH_SIZE: int = 32
     CHUNK_SIZE: int = 1000
     CHUNK_OVERLAP: int = 180

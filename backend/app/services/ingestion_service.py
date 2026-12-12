@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.database import mongo_manager
 from app.core.logger import get_logger
 from app.core.vector_store import pinecone_manager
+from app.models.collections import Collections
 from app.services.chunking import build_multimodal_chunks
 from app.services.embeddings import embedding_service
 from app.services.pdf_parser import parse_pdf_multimodal
@@ -118,6 +119,7 @@ async def create_and_queue_pdf_ingestion(
         "_id": job_id,
         "source_id": source_id,
         "workspace_id": workspace_id,
+        "user_id": user_id,
         "stage": "queued",
         "progress_percent": 5,
         "message": "PDF queued for multimodal processing",
@@ -126,14 +128,15 @@ async def create_and_queue_pdf_ingestion(
         "completed_at": None,
     }
 
-    await db["sources"].insert_one(source_doc)
-    await db["ingestion_jobs"].insert_one(job_doc)
+    await db[Collections.SOURCES].insert_one(source_doc)
+    await db[Collections.INGESTION_JOBS].insert_one(job_doc)
 
     asyncio.create_task(
         _run_pdf_ingestion_pipeline(
             source_id=source_id,
             job_id=job_id,
             workspace_id=workspace_id,
+            user_id=user_id,
             pdf_path=pdf_path,
             content_hash=content_hash,
             title=safe_name,
@@ -147,6 +150,7 @@ async def _run_pdf_ingestion_pipeline(
     source_id: str,
     job_id: str,
     workspace_id: str,
+    user_id: str,
     pdf_path: Path,
     content_hash: str,
     title: str,
@@ -236,6 +240,7 @@ async def _run_pdf_ingestion_pipeline(
                         "parent_id": chunk.parent_id,
                         "source_id": source_id,
                         "workspace_id": workspace_id,
+                        "user_id": user_id,
                         "kind": chunk.kind,
                         "source_title": title,
                         "page_number": chunk.page_number,
@@ -255,6 +260,7 @@ async def _run_pdf_ingestion_pipeline(
                         "parent_id": chunk.parent_id,
                         "source_id": source_id,
                         "workspace_id": workspace_id,
+                        "user_id": user_id,
                         "pinecone_vector_id": vector_id,
                         "kind": chunk.kind,
                         "chunk_index": chunk.chunk_index,
@@ -286,8 +292,12 @@ async def _run_pdf_ingestion_pipeline(
                     }
                 )
 
-            await db["raw_evidence"].insert_many(raw_docs, ordered=False)
-            await db["document_chunks"].insert_many(chunk_docs, ordered=False)
+            # Clean any partial records from a previous interrupted attempt for this source_id
+            await db[Collections.RAW_EVIDENCE].delete_many({"source_id": source_id})
+            await db[Collections.DOCUMENT_CHUNKS].delete_many({"source_id": source_id})
+
+            await db[Collections.RAW_EVIDENCE].insert_many(raw_docs, ordered=False)
+            await db[Collections.DOCUMENT_CHUNKS].insert_many(chunk_docs, ordered=False)
             await pinecone_manager.upsert_vectors(namespace=namespace, vectors=pinecone_records)
 
             await db["sources"].update_one(

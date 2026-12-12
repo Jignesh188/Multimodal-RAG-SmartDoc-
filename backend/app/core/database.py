@@ -7,12 +7,13 @@ from pymongo import ASCENDING, DESCENDING, IndexModel
 
 from app.core.config import get_settings
 from app.core.logger import get_logger
+from app.models.collections import Collections
 
 logger = get_logger("database")
 
 
 class MongoManager:
-    """Async MongoDB Atlas connection manager with connection pooling and index setup."""
+    """Async MongoDB Atlas connection manager with connection pooling and normalized indexes."""
 
     def __init__(self) -> None:
         self._client: Optional[AsyncIOMotorClient] = None
@@ -33,7 +34,6 @@ class MongoManager:
         )
         self._db = self._client[settings.MONGODB_DB_NAME]
 
-        # Verify connectivity
         await self._client.admin.command("ping")
         logger.info("MongoDB Atlas connection established.")
         await self.ensure_indexes()
@@ -43,48 +43,64 @@ class MongoManager:
         """Create normalized primary, foreign-key, and deduplication indexes."""
         db = self.db
 
-        await db["users"].create_indexes([
+        await db[Collections.USERS].create_indexes([
             IndexModel([("email", ASCENDING)], unique=True, name="ux_users_email"),
+            IndexModel([("is_active", ASCENDING)], name="ix_users_active"),
         ])
 
-        await db["workspaces"].create_indexes([
-            IndexModel([("user_id", ASCENDING)], name="ix_workspaces_user_id"),
+        await db[Collections.WORKSPACES].create_indexes([
+            IndexModel([("user_id", ASCENDING), ("created_at", ASCENDING)], name="ix_workspaces_user_created"),
             IndexModel([("pinecone_namespace", ASCENDING)], unique=True, name="ux_workspaces_ns"),
         ])
 
-        await db["sources"].create_indexes([
+        await db[Collections.SOURCES].create_indexes([
             IndexModel(
                 [("workspace_id", ASCENDING), ("content_hash", ASCENDING)],
                 unique=True,
                 name="ux_sources_ws_hash",
             ),
-            IndexModel([("workspace_id", ASCENDING), ("created_at", DESCENDING)], name="ix_sources_ws_created"),
+            IndexModel(
+                [("user_id", ASCENDING), ("workspace_id", ASCENDING), ("created_at", DESCENDING)],
+                name="ix_sources_user_ws_created",
+            ),
             IndexModel([("status", ASCENDING)], name="ix_sources_status"),
         ])
 
-        await db["document_chunks"].create_indexes([
+        await db[Collections.DOCUMENT_CHUNKS].create_indexes([
             IndexModel([("pinecone_vector_id", ASCENDING)], unique=True, name="ux_chunks_vector_id"),
             IndexModel([("source_id", ASCENDING), ("chunk_index", ASCENDING)], name="ix_chunks_source_idx"),
-            IndexModel([("workspace_id", ASCENDING), ("kind", ASCENDING)], name="ix_chunks_ws_kind"),
+            IndexModel(
+                [("user_id", ASCENDING), ("workspace_id", ASCENDING), ("kind", ASCENDING)],
+                name="ix_chunks_user_ws_kind",
+            ),
         ])
 
-        await db["raw_evidence"].create_indexes([
+        await db[Collections.RAW_EVIDENCE].create_indexes([
             IndexModel([("parent_id", ASCENDING)], unique=True, name="ux_raw_evidence_parent_id"),
-            IndexModel([("workspace_id", ASCENDING), ("source_id", ASCENDING)], name="ix_raw_evidence_ws_source"),
+            IndexModel(
+                [("user_id", ASCENDING), ("workspace_id", ASCENDING), ("source_id", ASCENDING)],
+                name="ix_raw_evidence_user_ws_source",
+            ),
         ])
 
-        await db["ingestion_jobs"].create_indexes([
-            IndexModel([("source_id", ASCENDING)], name="ix_jobs_source_id"),
-            IndexModel([("workspace_id", ASCENDING), ("started_at", DESCENDING)], name="ix_jobs_ws_started"),
+        await db[Collections.INGESTION_JOBS].create_indexes([
+            IndexModel([("source_id", ASCENDING), ("started_at", DESCENDING)], name="ix_jobs_source_started"),
+            IndexModel(
+                [("user_id", ASCENDING), ("workspace_id", ASCENDING), ("started_at", DESCENDING)],
+                name="ix_jobs_user_ws_started",
+            ),
         ])
 
-        await db["chat_sessions"].create_indexes([
-            IndexModel([("workspace_id", ASCENDING), ("updated_at", DESCENDING)], name="ix_sessions_ws_updated"),
+        await db[Collections.CHAT_SESSIONS].create_indexes([
+            IndexModel(
+                [("user_id", ASCENDING), ("workspace_id", ASCENDING), ("updated_at", DESCENDING)],
+                name="ix_sessions_user_ws_updated",
+            ),
         ])
 
-        await db["chat_messages"].create_indexes([
+        await db[Collections.CHAT_MESSAGES].create_indexes([
             IndexModel([("session_id", ASCENDING), ("created_at", ASCENDING)], name="ix_messages_session_created"),
-            IndexModel([("workspace_id", ASCENDING)], name="ix_messages_workspace_id"),
+            IndexModel([("user_id", ASCENDING), ("workspace_id", ASCENDING)], name="ix_messages_user_ws"),
         ])
         logger.info("All MongoDB Atlas collection indexes verified.")
 

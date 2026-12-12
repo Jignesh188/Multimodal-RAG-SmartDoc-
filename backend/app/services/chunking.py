@@ -70,7 +70,7 @@ def build_multimodal_chunks(
                     continue
                 links = sorted(set(elem.links) | {u.rstrip(".,;") for u in URL_REGEX.findall(piece_clean)})
                 lang = detect_language_safe(piece_clean, default=elem.language)
-                parent_id = _stable_id(content_hash, "text", elem.page_number, chunk_idx)
+                parent_id = _stable_id(source_id, content_hash, "text", elem.page_number, chunk_idx)
                 chunks.append(
                     ChunkRecord(
                         parent_id=parent_id,
@@ -97,7 +97,7 @@ def build_multimodal_chunks(
                 else splitter.split_text(normalized)
             )
             for piece in table_pieces:
-                parent_id = _stable_id(content_hash, "table", elem.page_number, chunk_idx)
+                parent_id = _stable_id(source_id, content_hash, "table", elem.page_number, chunk_idx)
                 chunks.append(
                     ChunkRecord(
                         parent_id=parent_id,
@@ -117,7 +117,7 @@ def build_multimodal_chunks(
             caption = image_captions.get(elem.image_hash, "").strip()
             if not caption:
                 caption = f"Visual figure or scanned content on page {elem.page_number}."
-            parent_id = _stable_id(content_hash, "image", elem.page_number, elem.image_hash)
+            parent_id = _stable_id(source_id, content_hash, "image", elem.page_number, elem.image_hash)
             chunks.append(
                 ChunkRecord(
                     parent_id=parent_id,

@@ -4,11 +4,12 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from app.core.config import get_settings
 from app.core.database import mongo_manager
+from app.core.security import get_current_user
 from app.core.vector_store import pinecone_manager
 from app.models.schemas import IngestionJobOut, SourceOut
 from app.services.ingestion_service import create_and_queue_pdf_ingestion
@@ -53,18 +54,24 @@ def _to_job_out(doc: dict[str, Any]) -> IngestionJobOut:
     )
 
 
+async def _verify_workspace_owner(workspace_id: str, user_id: str) -> dict[str, Any]:
+    db = mongo_manager.db
+    ws = await db["workspaces"].find_one({"_id": workspace_id, "user_id": user_id})
+    if not ws:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    return ws
+
+
 @router.post("/upload")
 async def upload_pdf(
-    workspace_id: str = Form("ws_default"),
+    workspace_id: str = Form(...),
     file: UploadFile = File(...),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported currently.")
 
-    db = mongo_manager.db
-    ws = await db["workspaces"].find_one({"_id": workspace_id})
-    if not ws:
-        raise HTTPException(status_code=404, detail=f"Workspace {workspace_id} not found.")
+    await _verify_workspace_owner(workspace_id, current_user["_id"])
 
     file_bytes = await file.read()
     if not file_bytes:
@@ -72,7 +79,7 @@ async def upload_pdf(
 
     result = await create_and_queue_pdf_ingestion(
         workspace_id=workspace_id,
-        user_id="usr_default",
+        user_id=current_user["_id"],
         filename=file.filename,
         file_bytes=file_bytes,
     )
@@ -84,7 +91,11 @@ async def upload_pdf(
 
 
 @router.get("", response_model=list[SourceOut])
-async def list_sources(workspace_id: str = "ws_default") -> list[SourceOut]:
+async def list_sources(
+    workspace_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[SourceOut]:
+    await _verify_workspace_owner(workspace_id, current_user["_id"])
     db = mongo_manager.db
     cursor = db["sources"].find({"workspace_id": workspace_id}).sort("created_at", -1)
     docs = await cursor.to_list(length=200)
@@ -92,8 +103,14 @@ async def list_sources(workspace_id: str = "ws_default") -> list[SourceOut]:
 
 
 @router.get("/{source_id}/jobs", response_model=list[IngestionJobOut])
-async def list_source_jobs(source_id: str) -> list[IngestionJobOut]:
+async def list_source_jobs(
+    source_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[IngestionJobOut]:
     db = mongo_manager.db
+    source = await db["sources"].find_one({"_id": source_id, "user_id": current_user["_id"]})
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found.")
     cursor = db["ingestion_jobs"].find({"source_id": source_id}).sort("started_at", -1)
     docs = await cursor.to_list(length=20)
     return [_to_job_out(d) for d in docs]
@@ -110,9 +127,12 @@ async def serve_extracted_image(workspace_id: str, source_id: str, filename: str
 
 
 @router.delete("/{source_id}")
-async def delete_source(source_id: str) -> dict[str, Any]:
+async def delete_source(
+    source_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
     db = mongo_manager.db
-    source = await db["sources"].find_one({"_id": source_id})
+    source = await db["sources"].find_one({"_id": source_id, "user_id": current_user["_id"]})
     if not source:
         raise HTTPException(status_code=404, detail="Source not found.")
 
@@ -133,7 +153,6 @@ async def delete_source(source_id: str) -> dict[str, Any]:
     await db["ingestion_jobs"].delete_many({"source_id": source_id})
     await db["sources"].delete_one({"_id": source_id})
 
-    # Clean local files safely
     file_path = source.get("file_path")
     if file_path and Path(file_path).is_file():
         Path(file_path).unlink(missing_ok=True)
