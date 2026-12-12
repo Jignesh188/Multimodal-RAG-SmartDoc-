@@ -1,0 +1,63 @@
+export interface SourceItem {
+  id: string;
+  workspace_id: string;
+  title: string;
+  original_filename: string;
+  file_size_bytes: number;
+  page_count: number;
+  detected_language: string;
+  status: "pending" | "processing" | "indexed" | "failed";
+  error_message?: string | null;
+  chunk_count: number;
+  text_chunk_count: number;
+  table_chunk_count: number;
+  image_chunk_count: number;
+  created_at: string;
+}
+
+export interface IngestionProgress {
+  id: string;
+  source_id: string;
+  workspace_id: string;
+  stage: string;
+  progress_percent: number;
+  message: string;
+  error_details?: string | null;
+}
+
+export interface RetrievedChunk {
+  parent_id: string;
+  source_id: string;
+  source_title: string;
+  kind: "text" | "table" | "image";
+  page_number?: number | null;
+  chunk_index: number;
+  score: number;
+  language: string;
+  content_preview: string;
+  image_url?: string | null;
+  extracted_links: string[];
+}
+
+export interface CitationItem {
+  index: number;
+  parent_id: string;
+  source_id: string;
+  title: string;
+  kind: "text" | "table" | "image";
+  page_number?: number | null;
+  score: number;
+  snippet: string;
+  image_url?: string | null;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  retrieved_chunks?: RetrievedChunk[];
+  citations?: CitationItem[];
+  model_used?: string | null;
+  latency_ms?: number | null;
+  isLoading?: boolean;
+}

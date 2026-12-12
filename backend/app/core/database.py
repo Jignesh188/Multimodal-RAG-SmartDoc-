@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from typing import Optional
+
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo import ASCENDING, DESCENDING, IndexModel
+
+from app.core.config import get_settings
+from app.core.logger import get_logger
+
+logger = get_logger("database")
+
+
+class MongoManager:
+    """Async MongoDB Atlas connection manager with connection pooling and index setup."""
+
+    def __init__(self) -> None:
+        self._client: Optional[AsyncIOMotorClient] = None
+        self._db: Optional[AsyncIOMotorDatabase] = None
+
+    async def connect(self) -> AsyncIOMotorDatabase:
+        if self._db is not None:
+            return self._db
+
+        settings = get_settings()
+        logger.info("Connecting to MongoDB Atlas database=%s", settings.MONGODB_DB_NAME)
+        self._client = AsyncIOMotorClient(
+            settings.MONGODB_URI,
+            maxPoolSize=50,
+            minPoolSize=5,
+            serverSelectionTimeoutMS=5000,
+            uuidRepresentation="standard",
+        )
+        self._db = self._client[settings.MONGODB_DB_NAME]
+
+        # Verify connectivity
+        await self._client.admin.command("ping")
+        logger.info("MongoDB Atlas connection established.")
+        await self.ensure_indexes()
+        return self._db
+
+    async def ensure_indexes(self) -> None:
+        """Create normalized primary, foreign-key, and deduplication indexes."""
+        db = self.db
+
+        await db["users"].create_indexes([
+            IndexModel([("email", ASCENDING)], unique=True, name="ux_users_email"),
+        ])
+
+        await db["workspaces"].create_indexes([
+            IndexModel([("user_id", ASCENDING)], name="ix_workspaces_user_id"),
+            IndexModel([("pinecone_namespace", ASCENDING)], unique=True, name="ux_workspaces_ns"),
+        ])
+
+        await db["sources"].create_indexes([
+            IndexModel(
+                [("workspace_id", ASCENDING), ("content_hash", ASCENDING)],
+                unique=True,
+                name="ux_sources_ws_hash",
+            ),
+            IndexModel([("workspace_id", ASCENDING), ("created_at", DESCENDING)], name="ix_sources_ws_created"),
+            IndexModel([("status", ASCENDING)], name="ix_sources_status"),
+        ])
+
+        await db["document_chunks"].create_indexes([
+            IndexModel([("pinecone_vector_id", ASCENDING)], unique=True, name="ux_chunks_vector_id"),
+            IndexModel([("source_id", ASCENDING), ("chunk_index", ASCENDING)], name="ix_chunks_source_idx"),
+            IndexModel([("workspace_id", ASCENDING), ("kind", ASCENDING)], name="ix_chunks_ws_kind"),
+        ])
+
+        await db["raw_evidence"].create_indexes([
+            IndexModel([("parent_id", ASCENDING)], unique=True, name="ux_raw_evidence_parent_id"),
+            IndexModel([("workspace_id", ASCENDING), ("source_id", ASCENDING)], name="ix_raw_evidence_ws_source"),
+        ])
+
+        await db["ingestion_jobs"].create_indexes([
+            IndexModel([("source_id", ASCENDING)], name="ix_jobs_source_id"),
+            IndexModel([("workspace_id", ASCENDING), ("started_at", DESCENDING)], name="ix_jobs_ws_started"),
+        ])
+
+        await db["chat_sessions"].create_indexes([
+            IndexModel([("workspace_id", ASCENDING), ("updated_at", DESCENDING)], name="ix_sessions_ws_updated"),
+        ])
+
+        await db["chat_messages"].create_indexes([
+            IndexModel([("session_id", ASCENDING), ("created_at", ASCENDING)], name="ix_messages_session_created"),
+            IndexModel([("workspace_id", ASCENDING)], name="ix_messages_workspace_id"),
+        ])
+        logger.info("All MongoDB Atlas collection indexes verified.")
+
+    @property
+    def db(self) -> AsyncIOMotorDatabase:
+        if self._db is None:
+            raise RuntimeError("MongoDB is not connected. Call connect() first.")
+        return self._db
+
+    async def ping(self) -> bool:
+        try:
+            if self._client is None:
+                return False
+            await self._client.admin.command("ping")
+            return True
+        except Exception as exc:
+            logger.warning("MongoDB ping failed: %s", exc)
+            return False
+
+    async def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+            self._db = None
+            logger.info("MongoDB Atlas connection closed.")
+
+
+mongo_manager = MongoManager()

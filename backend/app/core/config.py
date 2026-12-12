@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE = BACKEND_DIR / ".env"
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from backend/.env."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_FILE),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Application
+    APP_NAME: str = "SmartDoc"
+    APP_ENV: str = "development"
+    LOG_LEVEL: str = "INFO"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    # Storage paths
+    UPLOAD_DIR: str = str(BACKEND_DIR / "uploads")
+    EXTRACTED_IMAGES_DIR: str = str(BACKEND_DIR / "extracted_images")
+    LOG_DIR: str = str(BACKEND_DIR / "logs")
+
+    # Groq Reasoning & Vision Models
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "openai/gpt-oss-20b"
+    GROQ_VISION_MODEL: str = "meta-llama/llama-4-scout-17b-16e-instruct"
+
+    # NVIDIA NIM Embeddings
+    NVIDIA_API_KEY: str = ""
+    NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    NVIDIA_EMBED_MODEL: str = "nvidia/nemotron-3.5-embed-8b"
+
+    # MongoDB Atlas
+    MONGODB_URI: str = "mongodb://localhost:27017"
+    MONGODB_DB_NAME: str = "smartdoc"
+
+    # Pinecone
+    PINECONE_API_KEY: str = ""
+    PINECONE_INDEX_NAME: str = "smartdoc-multimodal"
+    PINECONE_CLOUD: str = "aws"
+    PINECONE_REGION: str = "us-east-1"
+    PINECONE_DIMENSION: int = 0  # 0 = auto-detect from embedding output
+
+    # Concurrency, Chunking & RAG Tuning
+    MAX_CONCURRENT_INGESTIONS: int = 3
+    MAX_CONCURRENT_IMAGE_CAPTIONS: int = 4
+    EMBEDDING_BATCH_SIZE: int = 32
+    CHUNK_SIZE: int = 1000
+    CHUNK_OVERLAP: int = 180
+    DEFAULT_TOP_K: int = 6
+    MAX_IMAGES_IN_CONTEXT: int = 3
+    CACHE_MAX_SIZE: int = 512
+    CACHE_TTL_SECONDS: int = 600
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

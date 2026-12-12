@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+
+from app.core.database import mongo_manager
+from app.models.schemas import (
+    ChatMessageOut,
+    ChatQueryRequest,
+    ChatQueryResponse,
+    ChatSessionCreate,
+    ChatSessionOut,
+)
+from app.services.rag_pipeline import execute_rag_query
+
+router = APIRouter(prefix="/chat", tags=["Chat"])
+
+
+def _to_session_out(doc: dict[str, Any]) -> ChatSessionOut:
+    return ChatSessionOut(
+        id=doc["_id"],
+        workspace_id=doc["workspace_id"],
+        user_id=doc["user_id"],
+        title=doc["title"],
+        response_language=doc.get("response_language", "auto"),
+        created_at=doc["created_at"],
+        updated_at=doc["updated_at"],
+    )
+
+
+def _to_message_out(doc: dict[str, Any]) -> ChatMessageOut:
+    return ChatMessageOut(
+        id=doc["_id"],
+        session_id=doc["session_id"],
+        workspace_id=doc["workspace_id"],
+        role=doc["role"],
+        content=doc["content"],
+        retrieved_chunks=doc.get("retrieved_chunks", []),
+        citations=doc.get("citations", []),
+        model_used=doc.get("model_used"),
+        latency_ms=doc.get("latency_ms"),
+        created_at=doc["created_at"],
+    )
+
+
+@router.get("/sessions", response_model=list[ChatSessionOut])
+async def list_sessions(workspace_id: str = "ws_default") -> list[ChatSessionOut]:
+    db = mongo_manager.db
+    cursor = db["chat_sessions"].find({"workspace_id": workspace_id}).sort("updated_at", -1)
+    docs = await cursor.to_list(length=50)
+    return [_to_session_out(d) for d in docs]
+
+
+@router.post("/sessions", response_model=ChatSessionOut, status_code=201)
+async def create_session(payload: ChatSessionCreate) -> ChatSessionOut:
+    db = mongo_manager.db
+    ses_id = f"ses_{uuid.uuid4().hex[:16]}"
+    now = datetime.now(timezone.utc)
+    doc = {
+        "_id": ses_id,
+        "workspace_id": payload.workspace_id,
+        "user_id": "usr_default",
+        "title": payload.title,
+        "response_language": payload.response_language,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db["chat_sessions"].insert_one(doc)
+    return _to_session_out(doc)
+
+
+@router.get("/sessions/{session_id}/messages", response_model=list[ChatMessageOut])
+async def get_session_messages(session_id: str) -> list[ChatMessageOut]:
+    db = mongo_manager.db
+    cursor = db["chat_messages"].find({"session_id": session_id}).sort("created_at", 1)
+    docs = await cursor.to_list(length=200)
+    return [_to_message_out(d) for d in docs]
+
+
+@router.post("/query", response_model=ChatQueryResponse)
+async def query_rag(payload: ChatQueryRequest) -> ChatQueryResponse:
+    try:
+        return await execute_rag_query(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429 if "Rate limit" in str(exc) else 400, detail=str(exc)) from exc

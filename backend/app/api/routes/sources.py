@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+from app.core.config import get_settings
+from app.core.database import mongo_manager
+from app.core.vector_store import pinecone_manager
+from app.models.schemas import IngestionJobOut, SourceOut
+from app.services.ingestion_service import create_and_queue_pdf_ingestion
+
+router = APIRouter(prefix="/sources", tags=["Sources"])
+
+
+def _to_source_out(doc: dict[str, Any]) -> SourceOut:
+    return SourceOut(
+        id=doc["_id"],
+        workspace_id=doc["workspace_id"],
+        user_id=doc["user_id"],
+        source_type="pdf",
+        title=doc["title"],
+        original_filename=doc["original_filename"],
+        file_size_bytes=doc["file_size_bytes"],
+        page_count=doc.get("page_count", 0),
+        content_hash=doc["content_hash"],
+        detected_language=doc.get("detected_language", "en"),
+        status=doc["status"],
+        error_message=doc.get("error_message"),
+        chunk_count=doc.get("chunk_count", 0),
+        text_chunk_count=doc.get("text_chunk_count", 0),
+        table_chunk_count=doc.get("table_chunk_count", 0),
+        image_chunk_count=doc.get("image_chunk_count", 0),
+        created_at=doc["created_at"],
+        updated_at=doc["updated_at"],
+    )
+
+
+def _to_job_out(doc: dict[str, Any]) -> IngestionJobOut:
+    return IngestionJobOut(
+        id=doc["_id"],
+        source_id=doc["source_id"],
+        workspace_id=doc["workspace_id"],
+        stage=doc["stage"],
+        progress_percent=doc["progress_percent"],
+        message=doc.get("message", ""),
+        error_details=doc.get("error_details"),
+        started_at=doc["started_at"],
+        completed_at=doc.get("completed_at"),
+    )
+
+
+@router.post("/upload")
+async def upload_pdf(
+    workspace_id: str = Form("ws_default"),
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported currently.")
+
+    db = mongo_manager.db
+    ws = await db["workspaces"].find_one({"_id": workspace_id})
+    if not ws:
+        raise HTTPException(status_code=404, detail=f"Workspace {workspace_id} not found.")
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+
+    result = await create_and_queue_pdf_ingestion(
+        workspace_id=workspace_id,
+        user_id="usr_default",
+        filename=file.filename,
+        file_bytes=file_bytes,
+    )
+    return {
+        "duplicate": result["duplicate"],
+        "source": _to_source_out(result["source"]),
+        "job": _to_job_out(result["job"]) if result["job"] else None,
+    }
+
+
+@router.get("", response_model=list[SourceOut])
+async def list_sources(workspace_id: str = "ws_default") -> list[SourceOut]:
+    db = mongo_manager.db
+    cursor = db["sources"].find({"workspace_id": workspace_id}).sort("created_at", -1)
+    docs = await cursor.to_list(length=200)
+    return [_to_source_out(d) for d in docs]
+
+
+@router.get("/{source_id}/jobs", response_model=list[IngestionJobOut])
+async def list_source_jobs(source_id: str) -> list[IngestionJobOut]:
+    db = mongo_manager.db
+    cursor = db["ingestion_jobs"].find({"source_id": source_id}).sort("started_at", -1)
+    docs = await cursor.to_list(length=20)
+    return [_to_job_out(d) for d in docs]
+
+
+@router.get("/images/{workspace_id}/{source_id}/{filename}")
+async def serve_extracted_image(workspace_id: str, source_id: str, filename: str) -> FileResponse:
+    settings = get_settings()
+    base_dir = Path(settings.EXTRACTED_IMAGES_DIR).resolve()
+    target = (base_dir / workspace_id / source_id / Path(filename).name).resolve()
+    if not str(target).startswith(str(base_dir)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Extracted image not found.")
+    return FileResponse(path=str(target), media_type="image/jpeg")
+
+
+@router.delete("/{source_id}")
+async def delete_source(source_id: str) -> dict[str, Any]:
+    db = mongo_manager.db
+    source = await db["sources"].find_one({"_id": source_id})
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found.")
+
+    chunk_docs = await db["document_chunks"].find(
+        {"source_id": source_id}, {"pinecone_vector_id": 1}
+    ).to_list(length=10000)
+    vector_ids = [d["pinecone_vector_id"] for d in chunk_docs if d.get("pinecone_vector_id")]
+
+    ws = await db["workspaces"].find_one({"_id": source["workspace_id"]})
+    deleted_vectors = 0
+    if ws and vector_ids:
+        deleted_vectors = await pinecone_manager.delete_by_ids(
+            ws["pinecone_namespace"], vector_ids
+        )
+
+    await db["document_chunks"].delete_many({"source_id": source_id})
+    await db["raw_evidence"].delete_many({"source_id": source_id})
+    await db["ingestion_jobs"].delete_many({"source_id": source_id})
+    await db["sources"].delete_one({"_id": source_id})
+
+    # Clean local files safely
+    file_path = source.get("file_path")
+    if file_path and Path(file_path).is_file():
+        Path(file_path).unlink(missing_ok=True)
+    img_dir = Path(get_settings().EXTRACTED_IMAGES_DIR) / source["workspace_id"] / source_id
+    if img_dir.exists():
+        shutil.rmtree(img_dir, ignore_errors=True)
+
+    return {
+        "status": "deleted",
+        "source_id": source_id,
+        "deleted_vectors": deleted_vectors,
+    }
