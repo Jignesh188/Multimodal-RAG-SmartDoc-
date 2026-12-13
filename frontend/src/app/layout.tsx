@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SmartDoc — Multimodal PDF RAG",
+  title: "smartdoc — Multimodal PDF RAG",
   description:
-    "Production-ready Multimodal PDF RAG powered by FastAPI, Groq, NVIDIA Nemotron, MongoDB Atlas, and Pinecone.",
+    "SmartDoc reads a PDF the way a person does: paragraphs, tables and figures. Every answer arrives with the exact chunks it used, scored and cited by page.",
 };
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen antialiased" suppressHydrationWarning>
+      <body suppressHydrationWarning>
         {children}
       </body>
     </html>

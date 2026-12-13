@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Loader2, ArrowLeft, Check } from "lucide-react";
 import { setAuth } from "@/lib/auth";
 import type { AuthResponse } from "@/types";
 
@@ -14,8 +13,6 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,10 +40,6 @@ export default function RegisterPage() {
     }
     if (!checks.length || !checks.upper || !checks.lower || !checks.digit) {
       setError("Please satisfy all password requirements.");
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
       return;
     }
 
@@ -83,145 +76,203 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-center bg-[#FAF9F6] text-[#111111] px-4 py-12">
-      <div className="w-full max-w-md mx-auto">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#111111] mb-8 transition-colors"
+    <div className="min-h-screen grid grid-cols-1 md:grid-cols-11" style={{ background: "var(--paper)" }}>
+      {/* Left Panel — Orange Accent */}
+      <div
+        className="hidden md:flex md:col-span-5 flex-col justify-between gap-10 min-h-[460px] p-6"
+        style={{ background: "var(--accent)", color: "var(--paper)" }}
+      >
+        <span className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--paper)" }}>
+          <span
+            className="inline-block w-5 h-6"
+            style={{
+              background: "var(--paper)",
+              clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+            }}
+            aria-hidden="true"
+          />
+          <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
+        </span>
+
+        <h3
+          className="font-medium tracking-[-0.04em] leading-[0.92]"
+          style={{ fontSize: "clamp(32px, 6vw, 56px)" }}
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to SmartDoc
-        </Link>
-
-        <div className="bg-[#FFFFFF] border border-[#E4E4E7] rounded-lg p-8">
-          <div className="flex items-center gap-2.5 mb-6">
-            <div className="w-7 h-7 rounded bg-[#111111] text-[#FFFFFF] flex items-center justify-center font-bold text-xs">
-              SD
-            </div>
-            <span className="text-sm font-semibold tracking-tight">SmartDoc</span>
-          </div>
-
-          <h1 className="text-xl font-semibold tracking-tight text-[#111111] mb-1">
-            Create your account
-          </h1>
-          <p className="text-sm text-[#52525B] mb-6">
-            Get your private multimodal PDF workspace in seconds.
-          </p>
-
-          {error && (
-            <div className="mb-4 text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-md px-3.5 py-2.5">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <div>
-              <label htmlFor="fullName" className="block text-xs font-medium text-[#18181B] mb-1.5">
-                Full name
-              </label>
-              <input
-                id="fullName"
-                type="text"
-                autoComplete="name"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Jignesh Prajapati"
-                className="w-full border border-[#E4E4E7] bg-[#FFFFFF] rounded-md px-3.5 py-2.5 text-sm text-[#111111] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#111111]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="email" className="block text-xs font-medium text-[#18181B] mb-1.5">
-                Email address
-              </label>
-              <input
-                id="email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
-                className="w-full border border-[#E4E4E7] bg-[#FFFFFF] rounded-md px-3.5 py-2.5 text-sm text-[#111111] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#111111]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="password" className="block text-xs font-medium text-[#18181B] mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 8 characters"
-                  className="w-full border border-[#E4E4E7] bg-[#FFFFFF] rounded-md px-3.5 py-2.5 pr-10 text-sm text-[#111111] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#111111]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#111111] cursor-pointer"
-                  aria-label="Toggle password visibility"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-
-              <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px]">
-                {[
-                  { ok: checks.length, label: "8+ characters" },
-                  { ok: checks.upper, label: "1 uppercase (A-Z)" },
-                  { ok: checks.lower, label: "1 lowercase (a-z)" },
-                  { ok: checks.digit, label: "1 number (0-9)" },
-                ].map((rule) => (
-                  <span
-                    key={rule.label}
-                    className={`inline-flex items-center gap-1 ${
-                      rule.ok ? "text-[#111111] font-medium" : "text-[#71717A]"
-                    }`}
-                  >
-                    <Check className={`w-3 h-3 ${rule.ok ? "opacity-100" : "opacity-30"}`} />
-                    {rule.label}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="confirmPassword" className="block text-xs font-medium text-[#18181B] mb-1.5">
-                Confirm password
-              </label>
-              <input
-                id="confirmPassword"
-                type={showPassword ? "text" : "password"}
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter your password"
-                className="w-full border border-[#E4E4E7] bg-[#FFFFFF] rounded-md px-3.5 py-2.5 text-sm text-[#111111] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#111111]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="mt-2 w-full bg-[#111111] hover:bg-[#27272A] text-[#FFFFFF] py-2.5 rounded-md text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {loading ? "Creating account..." : "Create Account"}
-            </button>
-          </form>
-
-          <p className="mt-6 pt-5 border-t border-[#E4E4E7] text-center text-xs text-[#52525B]">
-            Already have an account?{" "}
-            <Link href="/login" className="font-semibold text-[#111111] hover:underline">
-              Sign In
-            </Link>
-          </p>
-        </div>
+          Your PDFs, answerable.
+        </h3>
       </div>
+
+      {/* Right Panel — Form */}
+      <form
+        onSubmit={handleSubmit}
+        className="md:col-span-6 flex flex-col justify-center gap-[18px] p-10 md:p-10"
+        style={{ background: "var(--paper)" }}
+      >
+        <h3 className="font-medium text-[30px] leading-[1] tracking-[-0.03em]" style={{ color: "var(--ink)" }}>
+          Create account
+        </h3>
+
+        {error && (
+          <div
+            className="text-xs rounded px-3.5 py-2.5 border"
+            style={{
+              color: "var(--danger)",
+              background: "#FEF2F2",
+              borderColor: "#FECACA",
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="fullName"
+            className="uppercase tracking-[0.08em] text-xs font-normal"
+            style={{
+              color: "var(--ink-80)",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            }}
+          >
+            Full name
+          </label>
+          <input
+            id="fullName"
+            type="text"
+            autoComplete="name"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Jignesh Prajapati"
+            className="h-[46px] px-[14px] border rounded-lg transition-colors"
+            style={{
+              borderColor: "var(--line)",
+              background: "var(--paper)",
+              color: "var(--ink)",
+              fontSize: "16px",
+            }}
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="email"
+            className="uppercase tracking-[0.08em] text-xs font-normal"
+            style={{
+              color: "var(--ink-80)",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            }}
+          >
+            Email
+          </label>
+          <input
+            id="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@company.com"
+            className="h-[46px] px-[14px] border rounded-lg transition-colors"
+            style={{
+              borderColor: "var(--line)",
+              background: "var(--paper)",
+              color: "var(--ink)",
+              fontSize: "16px",
+            }}
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="password"
+            className="uppercase tracking-[0.08em] text-xs font-normal"
+            style={{
+              color: "var(--ink-80)",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            }}
+          >
+            Password
+          </label>
+          <input
+            id="password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Minimum 8 characters"
+            className="h-[46px] px-[14px] border rounded-lg transition-colors"
+            style={{
+              borderColor: password && (!checks.length || !checks.upper || !checks.lower || !checks.digit) ? "var(--danger)" : "var(--line)",
+              background: "var(--paper)",
+              color: "var(--ink)",
+              fontSize: "16px",
+            }}
+          />
+          {password && (!checks.length || !checks.upper || !checks.lower || !checks.digit) && (
+            <p className="text-xs" style={{ color: "var(--danger)" }}>
+              Use at least 8 characters.
+            </p>
+          )}
+          <ul className="grid grid-cols-2 gap-2 mt-2 list-none p-0 m-0 text-xs">
+            {[
+              { ok: checks.length, label: "8+ characters" },
+              { ok: checks.lower, label: "One lowercase" },
+              { ok: checks.upper, label: "One uppercase" },
+              { ok: checks.digit, label: "One number" },
+            ].map((rule) => (
+              <li
+                key={rule.label}
+                className="flex items-center gap-2"
+                style={{ color: rule.ok ? "var(--ink)" : "var(--ink-80)" }}
+              >
+                <span
+                  className="inline-block w-[10px] h-[10px] rounded-full border"
+                  style={{
+                    borderColor: rule.ok ? "var(--olive)" : "var(--line)",
+                    background: rule.ok ? "var(--olive)" : "transparent",
+                  }}
+                />
+                {rule.label}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="pill-lg pill-solid pill-block"
+          style={{
+            position: "relative",
+            isolation: "isolate",
+            overflow: "hidden",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "100%",
+            gap: "8px",
+            padding: "16px 24px",
+            border: `1px solid var(--accent-text)`,
+            borderRadius: "1000px",
+            background: "var(--accent-text)",
+            color: "var(--paper)",
+            font: "400 18px/1.3 ui-monospace, Menlo, Consolas, monospace",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            textDecoration: "none",
+            cursor: "pointer",
+            transition: "color 0.2s",
+          }}
+        >
+          {loading ? "Creating..." : "Create account"}
+        </button>
+
+        <p className="text-[15px] text-center" style={{ color: "var(--ink-80)" }}>
+          Already have an account?{" "}
+          <Link href="/login" className="no-underline" style={{ color: "var(--accent-text)" }}>
+            Sign in
+          </Link>
+        </p>
+      </form>
     </div>
   );
 }

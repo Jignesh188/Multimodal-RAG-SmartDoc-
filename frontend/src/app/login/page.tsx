@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Loader2, ArrowLeft } from "lucide-react";
 import { setAuth } from "@/lib/auth";
 import type { AuthResponse } from "@/types";
 
@@ -13,7 +12,6 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,96 +58,147 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-center bg-[#FAF9F6] text-[#111111] px-4 py-12">
-      <div className="w-full max-w-md mx-auto">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#111111] mb-8 transition-colors"
+    <div className="min-h-screen grid grid-cols-1 md:grid-cols-11" style={{ background: "var(--paper)" }}>
+      {/* Left Panel — Orange Accent */}
+      <div
+        className="hidden md:flex md:col-span-5 flex-col justify-between gap-10 min-h-[460px] p-6"
+        style={{ background: "var(--accent)", color: "var(--paper)" }}
+      >
+        <span className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--paper)" }}>
+          <span
+            className="inline-block w-5 h-6"
+            style={{
+              background: "var(--paper)",
+              clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+            }}
+            aria-hidden="true"
+          />
+          <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
+        </span>
+
+        <h3
+          className="font-medium tracking-[-0.04em] leading-[0.92]"
+          style={{ fontSize: "clamp(32px, 6vw, 56px)" }}
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to SmartDoc
-        </Link>
-
-        <div className="bg-[#FFFFFF] border border-[#E4E4E7] rounded-lg p-8">
-          <div className="flex items-center gap-2.5 mb-6">
-            <div className="w-7 h-7 rounded bg-[#111111] text-[#FFFFFF] flex items-center justify-center font-bold text-xs">
-              SD
-            </div>
-            <span className="text-sm font-semibold tracking-tight">SmartDoc</span>
-          </div>
-
-          <h1 className="text-xl font-semibold tracking-tight text-[#111111] mb-1">
-            Sign in to your account
-          </h1>
-          <p className="text-sm text-[#52525B] mb-6">
-            Access your multimodal PDF workspaces and chat history.
-          </p>
-
-          {error && (
-            <div className="mb-4 text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-md px-3.5 py-2.5">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <div>
-              <label htmlFor="email" className="block text-xs font-medium text-[#18181B] mb-1.5">
-                Email address
-              </label>
-              <input
-                id="email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
-                className="w-full border border-[#E4E4E7] bg-[#FFFFFF] rounded-md px-3.5 py-2.5 text-sm text-[#111111] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#111111]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="password" className="block text-xs font-medium text-[#18181B] mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="w-full border border-[#E4E4E7] bg-[#FFFFFF] rounded-md px-3.5 py-2.5 pr-10 text-sm text-[#111111] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#111111]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#111111] cursor-pointer"
-                  aria-label="Toggle password visibility"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="mt-2 w-full bg-[#111111] hover:bg-[#27272A] text-[#FFFFFF] py-2.5 rounded-md text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {loading ? "Signing in..." : "Sign In"}
-            </button>
-          </form>
-
-          <p className="mt-6 pt-5 border-t border-[#E4E4E7] text-center text-xs text-[#52525B]">
-            Don&apos;t have an account?{" "}
-            <Link href="/register" className="font-semibold text-[#111111] hover:underline">
-              Create one
-            </Link>
-          </p>
-        </div>
+          Your PDFs, answerable.
+        </h3>
       </div>
+
+      {/* Right Panel — Form */}
+      <form
+        onSubmit={handleSubmit}
+        className="md:col-span-6 flex flex-col justify-center gap-[18px] p-10 md:p-10"
+        style={{ background: "var(--paper)" }}
+      >
+        <h3 className="font-medium text-[30px] leading-[1] tracking-[-0.03em]" style={{ color: "var(--ink)" }}>
+          Sign in
+        </h3>
+
+        {error && (
+          <div
+            className="text-xs rounded px-3.5 py-2.5 border"
+            style={{
+              color: "var(--danger)",
+              background: "#FEF2F2",
+              borderColor: "#FECACA",
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="email"
+            className="uppercase tracking-[0.08em] text-xs font-normal"
+            style={{
+              color: "var(--ink-80)",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            }}
+          >
+            Email
+          </label>
+          <input
+            id="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@company.com"
+            className="h-[46px] px-[14px] border rounded-lg transition-colors"
+            style={{
+              borderColor: "var(--line)",
+              background: "var(--paper)",
+              color: "var(--ink)",
+              fontSize: "16px",
+            }}
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="password"
+            className="uppercase tracking-[0.08em] text-xs font-normal"
+            style={{
+              color: "var(--ink-80)",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            }}
+          >
+            Password
+          </label>
+          <input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Your password"
+            className="h-[46px] px-[14px] border rounded-lg transition-colors"
+            style={{
+              borderColor: "var(--line)",
+              background: "var(--paper)",
+              color: "var(--ink)",
+              fontSize: "16px",
+            }}
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="pill-lg pill-solid pill-block"
+          style={{
+            position: "relative",
+            isolation: "isolate",
+            overflow: "hidden",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "100%",
+            gap: "8px",
+            padding: "16px 24px",
+            border: `1px solid var(--accent-text)`,
+            borderRadius: "1000px",
+            background: "var(--accent-text)",
+            color: "var(--paper)",
+            font: "400 18px/1.3 ui-monospace, Menlo, Consolas, monospace",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            textDecoration: "none",
+            cursor: "pointer",
+            transition: "color 0.2s",
+          }}
+        >
+          {loading ? "Signing in..." : "Sign in"}
+        </button>
+
+        <p className="text-[15px] text-center" style={{ color: "var(--ink-80)" }}>
+          New here?{" "}
+          <Link href="/register" className="no-underline" style={{ color: "var(--accent-text)" }}>
+            Create an account
+          </Link>
+        </p>
+      </form>
     </div>
   );
 }

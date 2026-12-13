@@ -3,20 +3,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  FileText,
-  Upload,
-  Send,
-  Trash2,
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  Database,
-  Layers,
-  Image as ImageIcon,
-  Table as TableIcon,
-  LogOut,
-} from "lucide-react";
 import { authHeaders, clearAuth, getStoredUser, getToken } from "@/lib/auth";
 import type { ChatTurn, IngestionProgress, SourceItem, UserProfile, WorkspaceItem } from "@/types";
 
@@ -49,7 +35,6 @@ export default function WorkspacePage() {
     router.push("/login");
   }, [router]);
 
-  // Verify JWT & load user's default workspace
   useEffect(() => {
     const token = getToken();
     if (!token) {
@@ -181,7 +166,7 @@ export default function WorkspacePage() {
       }
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || "Failed to delete PDF and Pinecone vectors");
+        throw new Error(body.detail || "Failed to delete");
       }
       setSources((prev) => prev.filter((s) => s.id !== sourceId));
       setProgressMap((prev) => {
@@ -264,9 +249,11 @@ export default function WorkspacePage() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FAF9F6] text-[#111111]">
-        <div className="flex items-center gap-2 text-sm text-[#52525B]">
-          <Loader2 className="w-4 h-4 animate-spin text-[#111111]" />
+      <div
+        className="min-h-screen flex items-center justify-center"
+        style={{ background: "var(--paper)", color: "var(--ink)" }}
+      >
+        <div className="text-sm" style={{ color: "var(--ink-80)" }}>
           Loading workspace...
         </div>
       </div>
@@ -274,48 +261,223 @@ export default function WorkspacePage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#111111]">
-      {/* Classic Solid Header */}
-      <header className="h-14 border-b border-[#E4E4E7] bg-[#FFFFFF] px-6 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded bg-[#111111] text-[#FFFFFF] flex items-center justify-center font-bold text-xs">
-              SD
-            </div>
-            <div>
-              <h1 className="text-sm font-semibold tracking-tight leading-none">SmartDoc</h1>
-              <p className="text-[11px] text-[#71717A] mt-0.5">
-                {workspace?.name || "Workspace"} · gpt-oss-20b
-              </p>
-            </div>
-          </Link>
+    <div className="min-h-screen grid" style={{ gridTemplateColumns: "196px minmax(380px, 1fr) 290px", minWidth: "900px", height: "100vh", background: "var(--paper)" }}>
+      {/* Sidebar */}
+      <aside
+        className="flex flex-col gap-5 p-4 border-r overflow-y-auto"
+        style={{ borderColor: "var(--line)", background: "var(--surface)" }}
+      >
+        <Link href="/" className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--ink)" }}>
+          <span
+            className="inline-block w-5 h-6"
+            style={{
+              background: "var(--accent)",
+              clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+            }}
+            aria-hidden="true"
+          />
+          <span className="font-semibold text-xl tracking-[-0.045em]">smartdoc</span>
+        </Link>
+
+        <div
+          className="flex items-center justify-between px-3 py-2.5 border rounded-lg"
+          style={{ borderColor: "var(--line)", background: "var(--paper)", fontSize: "15px" }}
+        >
+          {workspace?.name || "My Workspace"}
+          <span
+            className="inline-block w-[7px] h-[7px] border-r-[1.5px] border-b-[1.5px]"
+            style={{ borderColor: "var(--ink)", transform: "rotate(45deg)" }}
+          />
         </div>
 
-        <div className="flex items-center gap-3">
-          {user && (
-            <span className="hidden sm:inline-block text-xs text-[#52525B]">
-              {user.full_name}
-            </span>
-          )}
+        <ul className="flex flex-col gap-0.5" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          {["Chat", "Sources", "History", "Settings"].map((item, i) => (
+            <li
+              key={item}
+              className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg"
+              style={{
+                background: i === 0 ? "var(--paper)" : "transparent",
+                color: "var(--ink)",
+              }}
+            >
+              <span
+                className="inline-block w-2 h-2 rounded-full border"
+                style={{
+                  borderColor: i === 0 ? "var(--accent)" : "var(--line)",
+                  background: i === 0 ? "var(--accent)" : "transparent",
+                }}
+              />
+              {item}
+            </li>
+          ))}
+        </ul>
+
+        <div className="mt-auto flex flex-col gap-1.5 text-[15px]">
+          <span>{user?.full_name || "User"}</span>
           <button
             type="button"
             onClick={handleLogout}
-            className="text-xs font-medium text-[#52525B] hover:text-[#111111] border border-[#E4E4E7] bg-[#FAF9F6] hover:bg-[#F4F4F5] px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="uppercase tracking-[0.08em] text-left cursor-pointer bg-transparent border-0 p-0"
+            style={{
+              color: "var(--ink-80)",
+              fontSize: "14px",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            }}
           >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign Out
+            Sign out
           </button>
         </div>
-      </header>
+      </aside>
 
-      {/* Main 2-Column Workspace */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-0 max-w-[1600px] w-full mx-auto">
-        {/* Left Panel: PDF Upload & Indexed Sources */}
-        <section className="lg:col-span-4 border-r border-[#E4E4E7] bg-[#F4F4F5] p-5 flex flex-col gap-5">
-          <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-3">
-              1. Upload Multimodal PDF
-            </h2>
+      {/* Main Chat */}
+      <div className="flex flex-col" style={{ minHeight: 0 }}>
+        <div
+          className="flex items-center justify-between gap-3 h-14 px-5 border-b"
+          style={{ borderColor: "var(--line)" }}
+        >
+          <strong className="font-medium">Q&amp;A Session</strong>
+          <span className="flex items-center gap-2">
+            <span
+              className="inline-flex items-center h-6 px-2.5 rounded-3xl border uppercase tracking-[0.06em]"
+              style={{
+                borderColor: "var(--line)",
+                color: "var(--ink)",
+                fontSize: "14px",
+                fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+              }}
+            >
+              Top-K {topK}
+            </span>
+            <span
+              className="inline-flex items-center h-6 px-2.5 rounded-3xl border uppercase tracking-[0.06em]"
+              style={{
+                borderColor: "var(--line)",
+                color: "var(--ink)",
+                fontSize: "14px",
+                fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+              }}
+            >
+              Auto
+            </span>
+          </span>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-[18px]">
+          {turns.length === 0 && (
+            <div className="my-auto text-center flex flex-col gap-2 max-w-lg mx-auto">
+              <h3 className="font-medium text-base">Ready for Q&amp;A</h3>
+              <p className="text-sm" style={{ color: "var(--ink-80)" }}>
+                Upload a PDF in the right panel, wait for indexing, and ask any question.
+              </p>
+            </div>
+          )}
+
+          {turns.map((turn) => (
+            <div key={turn.id}>
+              {turn.role === "user" ? (
+                <div
+                  className="self-end max-w-[78%] ml-auto px-3.5 py-2.5 rounded-[14px] text-sm"
+                  style={{
+                    background: "var(--ink)",
+                    color: "var(--paper)",
+                    borderRadius: "14px 14px 4px 14px",
+                  }}
+                >
+                  {turn.content}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5 max-w-[92%] text-sm leading-[1.55]">
+                  {turn.isLoading ? (
+                    <span style={{ color: "var(--ink-80)" }}>Generating answer...</span>
+                  ) : (
+                    turn.content
+                  )}
+                  {turn.model_used && (
+                    <p
+                      className="uppercase tracking-[0.08em] text-xs"
+                      style={{
+                        color: "var(--ink-80)",
+                        fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+                      }}
+                    >
+                      {turn.model_used} · {turn.latency_ms} ms · {turn.retrieved_chunks?.length || 0} sources
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          <div ref={chatEndRef} />
+        </div>
+
+        <div
+          className="flex items-center gap-2.5 m-5 mt-0 px-4 py-2 border rounded-[1000px]"
+          style={{ borderColor: "var(--line)", background: "var(--surface)", color: "var(--ink-80)" }}
+        >
+          <input
+            type="text"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleAsk(e as any);
+              }
+            }}
+            placeholder="Ask about text, tables or charts"
+            className="flex-1 bg-transparent border-0 outline-none"
+            style={{ color: "var(--ink)" }}
+          />
+          <button
+            type="button"
+            onClick={(e) => handleAsk(e as any)}
+            disabled={asking || !question.trim()}
+            className="pill pill--solid"
+            style={{
+              position: "relative",
+              isolation: "isolate",
+              overflow: "hidden",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "8px",
+              padding: "10px 14px",
+              border: `1px solid var(--accent-text)`,
+              borderRadius: "1000px",
+              background: "var(--accent-text)",
+              color: "var(--paper)",
+              font: "400 14px/1.3 ui-monospace, Menlo, Consolas, monospace",
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+              textDecoration: "none",
+              cursor: "pointer",
+              transition: "color 0.2s",
+            }}
+          >
+            Ask
+          </button>
+        </div>
+      </div>
+
+      {/* Evidence Inspector / Sources */}
+      <aside className="flex flex-col border-l overflow-y-auto" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+        <div
+          className="flex items-center justify-between gap-3 h-14 px-4 border-b"
+          style={{ borderColor: "var(--line)" }}
+        >
+          <span
+            className="uppercase tracking-[0.08em] text-xs"
+            style={{
+              color: "var(--ink-80)",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            }}
+          >
+            Sources · {sources.length}
+          </span>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          <div className="p-4">
             <input
               ref={fileInputRef}
               type="file"
@@ -330,268 +492,100 @@ export default function WorkspacePage() {
               type="button"
               disabled={uploading || !workspace}
               onClick={() => fileInputRef.current?.click()}
-              className="w-full border border-dashed border-[#A1A1AA] bg-[#FFFFFF] hover:border-[#111111] rounded-lg p-5 flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full border border-dashed rounded-lg p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition-colors"
+              style={{
+                borderColor: "var(--line)",
+                background: "var(--paper)",
+              }}
             >
-              {uploading ? (
-                <Loader2 className="w-6 h-6 text-[#111111] animate-spin" />
-              ) : (
-                <Upload className="w-6 h-6 text-[#111111]" />
-              )}
-              <span className="text-sm font-medium text-[#111111]">
-                {uploading ? "Uploading PDF..." : "Click to upload PDF (Text, Tables, Images)"}
+              <span className="text-sm font-medium" style={{ color: "var(--ink)" }}>
+                {uploading ? "Uploading..." : "Upload PDF"}
               </span>
-              <span className="text-xs text-[#71717A]">Supports 100+ languages (EN, GU, HI, etc.)</span>
             </button>
+
             {uploadError && (
-              <p className="mt-2 text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded px-3 py-2">
+              <p
+                className="mt-2 text-xs rounded px-3 py-2 border"
+                style={{
+                  color: "var(--danger)",
+                  background: "#FEF2F2",
+                  borderColor: "#FECACA",
+                }}
+              >
                 {uploadError}
               </p>
             )}
           </div>
 
-          <div className="flex-1 overflow-y-auto">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-3">
-              Indexed PDFs ({sources.length})
-            </h2>
-            <div className="flex flex-col gap-3">
-              {sources.length === 0 && (
-                <div className="text-xs text-[#52525B] bg-[#FFFFFF] border border-[#E4E4E7] rounded-lg p-4">
-                  No PDFs uploaded yet. Upload a PDF above to start multimodal indexing.
-                </div>
-              )}
-              {sources.map((src) => {
-                const prog = progressMap[src.id];
-                const isProcessing = src.status === "pending" || src.status === "processing";
-                return (
-                  <div
-                    key={src.id}
-                    className="bg-[#FFFFFF] border border-[#E4E4E7] rounded-lg p-3.5 flex flex-col gap-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2 min-w-0">
-                        <FileText className="w-4 h-4 text-[#111111] shrink-0 mt-0.5" />
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium truncate">{src.title}</p>
-                          <p className="text-xs text-[#71717A]">
-                            {src.page_count} pages · Lang: {src.detected_language.toUpperCase()}
-                          </p>
-                        </div>
-                      </div>
+          <ul className="flex flex-col" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {sources.map((src) => {
+              const prog = progressMap[src.id];
+              const isProcessing = src.status === "pending" || src.status === "processing";
+              return (
+                <li
+                  key={src.id}
+                  className="flex flex-col gap-2 px-4 py-3.5 border-b text-sm leading-[1.45]"
+                  style={{ borderColor: "var(--line)", color: "var(--ink-80)" }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="flex-1 font-medium" style={{ color: "var(--ink)" }}>
+                      {src.title}
+                    </span>
+                    {!isProcessing && (
                       <button
                         type="button"
-                        disabled={deletingId === src.id}
                         onClick={() => handleDeleteSource(src.id)}
-                        className="text-[#71717A] hover:text-[#991B1B] p-1 cursor-pointer disabled:opacity-50"
-                        title="Delete PDF & Pinecone vectors"
+                        disabled={deletingId === src.id}
+                        className="text-xs cursor-pointer bg-transparent border-0 p-0"
+                        style={{ color: "var(--ink-80)" }}
                       >
-                        {deletingId === src.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[#991B1B]" />
-                        ) : (
-                          <Trash2 className="w-4 h-4" />
-                        )}
+                        ×
                       </button>
+                    )}
+                  </div>
+                  {isProcessing && prog ? (
+                    <div>
+                      <div className="text-xs mb-1">
+                        {prog.stage} · {prog.progress_percent}%
+                      </div>
+                      <div className="w-full h-1 rounded overflow-hidden" style={{ background: "var(--line)" }}>
+                        <div
+                          className="h-full transition-all"
+                          style={{
+                            background: "var(--ink)",
+                            width: `${prog.progress_percent}%`,
+                          }}
+                        />
+                      </div>
                     </div>
-
-                    {isProcessing && prog ? (
-                      <div className="flex flex-col gap-1">
-                        <div className="flex justify-between text-[11px] text-[#52525B] font-medium">
-                          <span>{prog.stage}</span>
-                          <span>{prog.progress_percent}%</span>
-                        </div>
-                        <div className="w-full h-1.5 bg-[#E4E4E7] rounded overflow-hidden">
-                          <div
-                            className="h-full bg-[#111111] transition-all duration-300"
-                            style={{ width: `${prog.progress_percent}%` }}
-                          />
-                        </div>
-                        <p className="text-[11px] text-[#71717A]">{prog.message}</p>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        {src.status === "indexed" ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F4F4F5] text-[#111111] border border-[#E4E4E7] font-medium">
-                            <CheckCircle2 className="w-3 h-3" /> Indexed ({src.chunk_count} chunks)
-                          </span>
-                        ) : src.status === "failed" ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] font-medium">
-                            <AlertCircle className="w-3 h-3" /> Failed
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FAF9F6] text-[#52525B] border border-[#E4E4E7] font-medium">
-                            <Loader2 className="w-3 h-3 animate-spin" /> {src.status}
-                          </span>
-                        )}
-                        {src.status === "indexed" && (
-                          <span className="text-[#71717A]">
-                            T:{src.text_chunk_count} · Tbl:{src.table_chunk_count} · Img:{src.image_chunk_count}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {src.error_message && (
-                      <p className="text-[11px] text-[#991B1B]">{src.error_message}</p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* Right Panel: Chat + Retriever Top-K Step Inspector */}
-        <section className="lg:col-span-8 flex flex-col bg-[#FFFFFF] h-[calc(100vh-3.5rem)]">
-          {/* Query Controls Bar */}
-          <div className="border-b border-[#E4E4E7] px-6 py-3 flex flex-wrap items-center justify-between gap-3 bg-[#FAF9F6]">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#52525B]">
-              <Database className="w-4 h-4 text-[#111111]" />
-              <span>2. Ask Questions &amp; Inspect Retriever + Generation Steps</span>
-            </div>
-            <div className="flex items-center gap-3 text-xs">
-              <label className="flex items-center gap-1.5">
-                <span className="text-[#52525B]">Top-K:</span>
-                <select
-                  value={topK}
-                  onChange={(e) => setTopK(Number(e.target.value))}
-                  className="border border-[#E4E4E7] bg-[#FFFFFF] rounded px-2 py-1"
-                >
-                  <option value={3}>3 chunks</option>
-                  <option value={6}>6 chunks</option>
-                  <option value={10}>10 chunks</option>
-                </select>
-              </label>
-              <label className="flex items-center gap-1.5">
-                <span className="text-[#52525B]">Output Lang:</span>
-                <select
-                  value={responseLang}
-                  onChange={(e) => setResponseLang(e.target.value)}
-                  className="border border-[#E4E4E7] bg-[#FFFFFF] rounded px-2 py-1"
-                >
-                  <option value="auto">Auto-detect</option>
-                  <option value="English">English</option>
-                  <option value="Gujarati">Gujarati (ગુજરાતી)</option>
-                  <option value="Hindi">Hindi (हिन्दी)</option>
-                </select>
-              </label>
-            </div>
-          </div>
-
-          {/* Messages & Step-by-Step Retriever Output */}
-          <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-6">
-            {turns.length === 0 && (
-              <div className="my-auto max-w-lg mx-auto text-center flex flex-col gap-2">
-                <Layers className="w-8 h-8 text-[#111111] mx-auto" />
-                <h3 className="text-base font-semibold">Ready for Multimodal PDF Q&amp;A</h3>
-                <p className="text-sm text-[#52525B]">
-                  Upload a PDF on the left, wait for indexing to complete, and ask any question.
-                  Every answer shows the exact Top-K retrieved text, tables, and image evidence alongside generation.
-                </p>
-              </div>
-            )}
-
-            {turns.map((turn) => (
-              <div key={turn.id} className="flex flex-col gap-3">
-                {turn.role === "user" ? (
-                  <div className="self-end max-w-2xl bg-[#111111] text-[#FFFFFF] rounded-lg px-4 py-2.5 text-sm">
-                    {turn.content}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-3 max-w-4xl">
-                    {/* Step 1: Retriever Evidence Inspector */}
-                    {turn.retrieved_chunks && turn.retrieved_chunks.length > 0 && (
-                      <div className="border border-[#E4E4E7] bg-[#FAF9F6] rounded-lg p-4">
-                        <div className="flex items-center justify-between mb-3">
-                          <span className="text-xs font-semibold uppercase tracking-wider text-[#111111]">
-                            Step 1 · Retriever (Top-{turn.retrieved_chunks.length} Chunks Retrieved)
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          {turn.retrieved_chunks.map((chunk, i) => (
-                            <div
-                              key={`${chunk.parent_id}_${i}`}
-                              className="bg-[#FFFFFF] border border-[#E4E4E7] rounded p-3 text-xs flex flex-col gap-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1 font-semibold text-[#111111]">
-                                  [{i + 1}]{" "}
-                                  {chunk.kind === "image" ? (
-                                    <ImageIcon className="w-3.5 h-3.5 text-[#111111]" />
-                                  ) : chunk.kind === "table" ? (
-                                    <TableIcon className="w-3.5 h-3.5 text-[#111111]" />
-                                  ) : (
-                                    <FileText className="w-3.5 h-3.5 text-[#111111]" />
-                                  )}
-                                  {chunk.kind.toUpperCase()} · p.{chunk.page_number ?? "?"}
-                                </span>
-                                <span className="font-mono text-[11px] text-[#71717A]">
-                                  score {chunk.score.toFixed(3)}
-                                </span>
-                              </div>
-                              <p className="text-[#52525B] line-clamp-3 whitespace-pre-wrap">
-                                {chunk.content_preview}
-                              </p>
-                              {chunk.image_url && (
-                                <img
-                                  src={`${API_URL}${chunk.image_url}`}
-                                  alt={`Extracted figure page ${chunk.page_number}`}
-                                  className="mt-1 max-h-32 w-auto rounded border border-[#E4E4E7] object-contain"
-                                />
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Step 2: Generated Answer */}
-                    <div className="border border-[#E4E4E7] bg-[#FFFFFF] rounded-lg p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-semibold uppercase tracking-wider text-[#52525B]">
-                          Step 2 · Answer Generation ({turn.model_used || "gpt-oss-20b"})
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      {src.status === "indexed" ? (
+                        <span
+                          className="inline-flex items-center h-6 px-2.5 rounded-3xl uppercase tracking-[0.06em] border"
+                          style={{
+                            background: "var(--olive)",
+                            color: "var(--paper)",
+                            borderColor: "var(--olive)",
+                            fontSize: "14px",
+                            fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+                          }}
+                        >
+                          Indexed
                         </span>
-                        {turn.latency_ms && (
-                          <span className="font-mono text-[11px] text-[#71717A]">
-                            {turn.latency_ms} ms
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-sm leading-relaxed whitespace-pre-wrap text-[#111111]">
-                        {turn.isLoading ? (
-                          <span className="inline-flex items-center gap-2 text-[#52525B]">
-                            <Loader2 className="w-4 h-4 animate-spin text-[#111111]" />
-                            Retrieving Top-{topK} chunks &amp; generating answer...
-                          </span>
-                        ) : (
-                          turn.content
-                        )}
-                      </div>
+                      ) : (
+                        <span className="text-xs" style={{ color: "var(--ink-80)" }}>
+                          {src.status}
+                        </span>
+                      )}
                     </div>
-                  </div>
-                )}
-              </div>
-            ))}
-            <div ref={chatEndRef} />
-          </div>
-
-          {/* Composer */}
-          <form onSubmit={handleAsk} className="border-t border-[#E4E4E7] p-4 bg-[#FAF9F6] flex gap-3">
-            <input
-              type="text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask anything about your PDFs (text, tables, charts, or any language)..."
-              className="flex-1 border border-[#E4E4E7] bg-[#FFFFFF] rounded-md px-4 py-2.5 text-sm text-[#111111] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#111111]"
-            />
-            <button
-              type="submit"
-              disabled={asking || !question.trim() || !workspace}
-              className="bg-[#111111] hover:bg-[#27272A] text-[#FFFFFF] px-5 py-2.5 rounded-md text-sm font-medium inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-              Ask
-            </button>
-          </form>
-        </section>
-      </main>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </aside>
     </div>
   );
 }

@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, FileText, Layers, ShieldCheck, Table as TableIcon, Image as ImageIcon } from "lucide-react";
 import { getToken } from "@/lib/auth";
 
 export default function LandingPage() {
@@ -13,145 +12,318 @@ export default function LandingPage() {
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#111111]">
-      {/* Minimalist Header */}
-      <header className="border-b border-[#E4E4E7] bg-[#FFFFFF]">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded bg-[#111111] text-[#FFFFFF] flex items-center justify-center font-bold text-xs tracking-wider">
-              SD
-            </div>
-            <span className="text-base font-semibold tracking-tight text-[#111111]">
-              SmartDoc
-            </span>
-          </Link>
+    <div className="min-h-screen flex flex-col" style={{ background: "var(--paper)", color: "var(--ink)" }}>
+      {/* Header — SmartDoc Style */}
+      <header className="flex items-center justify-between gap-4 px-[clamp(16px,4vw,32px)] py-5 border-b" style={{ borderColor: "var(--line)" }}>
+        <Link href="/" className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--ink)" }}>
+          <span
+            className="inline-block w-5 h-6"
+            style={{
+              background: "var(--accent)",
+              clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+            }}
+            aria-hidden="true"
+          />
+          <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
+        </Link>
 
-          <nav className="flex items-center gap-3 text-sm">
-            {isLoggedIn ? (
-              <Link
-                href="/workspace"
-                className="bg-[#111111] hover:bg-[#27272A] text-[#FFFFFF] px-4 py-2 rounded-md font-medium inline-flex items-center gap-2 transition-colors"
-              >
-                Open Workspace
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            ) : (
-              <>
-                <Link
-                  href="/login"
-                  className="text-[#52525B] hover:text-[#111111] px-3 py-2 font-medium transition-colors"
-                >
-                  Sign In
-                </Link>
-                <Link
-                  href="/register"
-                  className="bg-[#111111] hover:bg-[#27272A] text-[#FFFFFF] px-4 py-2 rounded-md font-medium inline-flex items-center gap-2 transition-colors"
-                >
-                  Get Started
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-              </>
-            )}
-          </nav>
-        </div>
+        <Link
+          href={isLoggedIn ? "/workspace" : "/login"}
+          className="pill"
+          style={{
+            position: "relative",
+            isolation: "isolate",
+            overflow: "hidden",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "8px",
+            padding: "10px 14px",
+            border: `1px solid var(--accent-text)`,
+            borderRadius: "1000px",
+            background: "transparent",
+            color: "var(--accent-text)",
+            font: "400 14px/1.3 ui-monospace, Menlo, Consolas, monospace",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            textDecoration: "none",
+            cursor: "pointer",
+            transition: "color 0.2s",
+          }}
+        >
+          {isLoggedIn ? "Open Workspace" : "Sign in"}
+        </Link>
       </header>
 
       {/* Hero Section */}
       <main className="flex-1">
-        <section className="max-w-6xl mx-auto px-6 pt-20 pb-16 border-b border-[#E4E4E7]">
-          <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[#E4E4E7] bg-[#FFFFFF] text-xs font-medium text-[#52525B] mb-6">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#111111]" />
-              Multimodal PDF RAG · Groq gpt-oss-20b · NVIDIA nemotron-3.5-embed-8b
-            </div>
+        <section
+          className="flex flex-col md:flex-row items-end justify-between gap-8 px-[clamp(16px,4vw,32px)] pt-[clamp(48px,9vw,120px)] pb-[clamp(32px,5vw,56px)]"
+        >
+          <h1
+            className="flex-1 font-medium tracking-[-0.045em] leading-[0.88]"
+            style={{
+              fontSize: "clamp(46px, 11.2vw, 132px)",
+              color: "var(--ink)",
+            }}
+          >
+            Ask your documents
+            <span
+              className="inline-block w-[0.3em] h-[0.3em] ml-[0.1em] rounded-full"
+              style={{ background: "var(--accent)" }}
+              aria-hidden="true"
+            />
+            <br />
+            See the evidence
+          </h1>
 
-            <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight text-[#111111] leading-[1.12] mb-6">
-              Multimodal document intelligence, built for precision.
-            </h1>
-
-            <p className="text-base sm:text-lg text-[#52525B] leading-relaxed mb-8 max-w-2xl">
-              SmartDoc parses complex PDFs across 100+ languages—extracting paragraphs,
-              structured Markdown tables, and visual charts—indexed in Pinecone and
-              MongoDB Atlas with full step-by-step retrieval transparency.
+          <div className="flex flex-col gap-6 max-w-[46ch]">
+            <p
+              className="font-normal leading-[1.45] tracking-[-0.02em]"
+              style={{
+                fontSize: "15px",
+                color: "var(--ink-80)",
+                fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+              }}
+            >
+              SmartDoc reads a PDF the way a person does: paragraphs, tables and figures. Every
+              answer arrives with the exact chunks it used, scored and cited by page.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap gap-3">
               <Link
                 href={isLoggedIn ? "/workspace" : "/register"}
-                className="bg-[#111111] hover:bg-[#27272A] text-[#FFFFFF] px-6 py-3 rounded-md text-sm font-medium inline-flex items-center gap-2 transition-colors"
+                className="pill-lg pill-solid"
+                style={{
+                  position: "relative",
+                  isolation: "isolate",
+                  overflow: "hidden",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "8px",
+                  padding: "16px 24px",
+                  border: `1px solid var(--accent-text)`,
+                  borderRadius: "1000px",
+                  background: "var(--accent-text)",
+                  color: "var(--paper)",
+                  font: "400 18px/1.3 ui-monospace, Menlo, Consolas, monospace",
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  textDecoration: "none",
+                  cursor: "pointer",
+                  transition: "color 0.2s",
+                }}
               >
-                {isLoggedIn ? "Go to Workspace" : "Create Free Account"}
-                <ArrowRight className="w-4 h-4" />
+                Start free
               </Link>
-              {!isLoggedIn && (
-                <Link
-                  href="/login"
-                  className="bg-[#FFFFFF] hover:bg-[#F4F4F5] text-[#111111] border border-[#E4E4E7] px-6 py-3 rounded-md text-sm font-medium transition-colors"
-                >
-                  Sign In to Existing Account
-                </Link>
-              )}
+
+              <Link
+                href="#pipeline"
+                className="pill-lg"
+                style={{
+                  position: "relative",
+                  isolation: "isolate",
+                  overflow: "hidden",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "8px",
+                  padding: "16px 24px",
+                  border: `1px solid var(--ink)`,
+                  borderRadius: "1000px",
+                  background: "transparent",
+                  color: "var(--ink)",
+                  font: "400 18px/1.3 ui-monospace, Menlo, Consolas, monospace",
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  textDecoration: "none",
+                  cursor: "pointer",
+                  transition: "color 0.2s",
+                }}
+              >
+                How it works
+              </Link>
             </div>
           </div>
         </section>
 
-        {/* Architecture & Capabilities Strip */}
-        <section className="max-w-6xl mx-auto px-6 py-16">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-[#FFFFFF] border border-[#E4E4E7] rounded-lg p-6 flex flex-col gap-3">
-              <div className="w-9 h-9 rounded border border-[#E4E4E7] bg-[#FAF9F6] flex items-center justify-center text-[#111111]">
-                <div className="flex items-center gap-0.5">
-                  <FileText className="w-4 h-4" />
-                </div>
-              </div>
-              <h2 className="text-base font-semibold text-[#111111]">
-                Text, Tables &amp; Visual Figures
-              </h2>
-              <p className="text-sm text-[#52525B] leading-relaxed">
-                Extracts native text, structured tables, embedded images, and vector-drawn
-                diagrams—captioned for semantic retrieval.
+        {/* Pipeline Steps */}
+        <ol
+          id="pipeline"
+          className="pipeline-grid border-t"
+          style={{ borderColor: "var(--line)", listStyle: "none", margin: 0, padding: 0 }}
+        >
+          {[
+            {
+              dots: 1,
+              title: "Extract",
+              desc: "Text, Markdown tables, embedded images and vector figures from every page.",
+            },
+            {
+              dots: 2,
+              title: "Caption",
+              desc: "A vision model describes each figure, so charts become searchable.",
+            },
+            {
+              dots: 3,
+              title: "Index",
+              desc: "Chunks are embedded into a private namespace for each workspace.",
+            },
+            {
+              dots: 4,
+              title: "Answer",
+              desc: "Grounded replies with numbered citations, scores and page numbers.",
+            },
+          ].map((step, i) => (
+            <li
+              key={i}
+              className="flex flex-col gap-3 min-h-[200px] p-[clamp(16px,4vw,32px)] border-b pipeline-item"
+              style={{
+                borderColor: "var(--line)",
+              }}
+            >
+              <span className="flex gap-0" aria-hidden="true">
+                {Array.from({ length: step.dots }).map((_, d) => (
+                  <i
+                    key={d}
+                    className="inline-block w-[22px] h-[22px] rounded-full"
+                    style={{ background: "var(--accent)" }}
+                  />
+                ))}
+              </span>
+              <h3
+                className="mt-auto font-medium tracking-[-0.03em] leading-[0.95]"
+                style={{ fontSize: "clamp(28px, 4vw, 44px)" }}
+              >
+                {step.title}
+              </h3>
+              <p
+                className="font-normal leading-[1.45] tracking-[-0.02em]"
+                style={{
+                  fontSize: "15px",
+                  color: "var(--ink-80)",
+                  fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+                }}
+              >
+                {step.desc}
               </p>
-              <div className="pt-2 flex items-center gap-3 text-xs text-[#71717A]">
-                <span className="inline-flex items-center gap-1"><FileText className="w-3.5 h-3.5" /> Text</span>
-                <span className="inline-flex items-center gap-1"><TableIcon className="w-3.5 h-3.5" /> Tables</span>
-                <span className="inline-flex items-center gap-1"><ImageIcon className="w-3.5 h-3.5" /> Figures</span>
-              </div>
-            </div>
-
-            <div className="bg-[#FFFFFF] border border-[#E4E4E7] rounded-lg p-6 flex flex-col gap-3">
-              <div className="w-9 h-9 rounded border border-[#E4E4E7] bg-[#FAF9F6] flex items-center justify-center text-[#111111]">
-                <Layers className="w-4 h-4" />
-              </div>
-              <h2 className="text-base font-semibold text-[#111111]">
-                Transparent Top-K Retrieval
-              </h2>
-              <p className="text-sm text-[#52525B] leading-relaxed">
-                Inspect every retrieved chunk, similarity score, page number, and extracted
-                image evidence right alongside the generated answer.
-              </p>
-            </div>
-
-            <div className="bg-[#FFFFFF] border border-[#E4E4E7] rounded-lg p-6 flex flex-col gap-3">
-              <div className="w-9 h-9 rounded border border-[#E4E4E7] bg-[#FAF9F6] flex items-center justify-center text-[#111111]">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <h2 className="text-base font-semibold text-[#111111]">
-                Isolated Workspaces &amp; JWT Auth
-              </h2>
-              <p className="text-sm text-[#52525B] leading-relaxed">
-                Every user gets isolated MongoDB Atlas records and a dedicated Pinecone
-                namespace secured with bcrypt and JWT authentication.
-              </p>
-            </div>
-          </div>
-        </section>
+            </li>
+          ))}
+        </ol>
       </main>
 
-      {/* Minimal Footer */}
-      <footer className="border-t border-[#E4E4E7] bg-[#FFFFFF] py-6">
-        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#71717A]">
-          <span>SmartDoc · Multimodal PDF Intelligence</span>
-          <span>FastAPI · LangChain · Groq · NVIDIA NIM · MongoDB Atlas · Pinecone</span>
+      {/* Footer */}
+      <footer
+        className="flex flex-col gap-[clamp(24px,5vw,56px)] px-[clamp(16px,4vw,32px)] py-12 border-t"
+        style={{ borderColor: "var(--line)" }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <Link href="/" className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--ink)" }}>
+            <span
+              className="inline-block w-5 h-6"
+              style={{
+                background: "var(--accent)",
+                clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+              }}
+              aria-hidden="true"
+            />
+            <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
+          </Link>
+
+          <div className="flex flex-wrap gap-4">
+            <Link
+              href="#"
+              className="no-underline uppercase tracking-[0.08em] transition-colors"
+              style={{
+                fontSize: "14px",
+                fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+                color: "var(--ink-80)",
+              }}
+            >
+              GitHub
+            </Link>
+            <Link
+              href="#"
+              className="no-underline uppercase tracking-[0.08em] transition-colors"
+              style={{
+                fontSize: "14px",
+                fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+                color: "var(--ink-80)",
+              }}
+            >
+              LinkedIn
+            </Link>
+          </div>
+        </div>
+
+        <div
+          className="flex flex-col font-medium uppercase tracking-[-0.035em] leading-[0.98]"
+          style={{ fontSize: "9.6cqw", containerType: "inline-size" }}
+          aria-label="Text, tables, figures. One answer."
+        >
+          <span className="flex justify-between" aria-hidden="true">
+            <i style={{ fontStyle: "normal" }}>Text,</i>
+            <i style={{ fontStyle: "normal" }}>Tables,</i>
+            <i style={{ fontStyle: "normal" }}>Figures</i>
+          </span>
+          <span className="flex justify-between" aria-hidden="true">
+            <i style={{ fontStyle: "normal" }}>One</i>
+            <i style={{ fontStyle: "normal" }}>Answer</i>
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <Link
+            href="#"
+            className="no-underline uppercase tracking-[0.08em]"
+            style={{
+              fontSize: "14px",
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+              color: "var(--ink-80)",
+            }}
+          >
+            Privacy and terms
+          </Link>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              href="#pipeline"
+              className="no-underline uppercase tracking-[0.08em]"
+              style={{
+                fontSize: "14px",
+                fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+                color: "var(--ink-80)",
+              }}
+            >
+              How it works
+            </Link>
+            <Link
+              href="/register"
+              className="pill"
+              style={{
+                position: "relative",
+                isolation: "isolate",
+                overflow: "hidden",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "8px",
+                padding: "10px 14px",
+                border: `1px solid var(--accent-text)`,
+                borderRadius: "1000px",
+                background: "transparent",
+                color: "var(--accent-text)",
+                font: "400 14px/1.3 ui-monospace, Menlo, Consolas, monospace",
+                letterSpacing: "0.08em",
+                textTransform: "uppercase",
+                textDecoration: "none",
+                cursor: "pointer",
+                transition: "color 0.2s",
+              }}
+            >
+              Get started
+            </Link>
+          </div>
         </div>
       </footer>
     </div>

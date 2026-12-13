@@ -1,19 +1,103 @@
 @import "tailwindcss";
 
+/* SmartDoc Design System — Reverse-engineered from groq.com */
 :root {
-  --bg-canvas: #faf9f6;
-  --bg-surface: #ffffff;
-  --bg-muted: #f3f2ee;
-  --text-primary: #18181b;
-  --text-secondary: #52525b;
-  --border-hairline: #e4e4e7;
-  --accent-primary: #1e3a8a;
-  --accent-hover: #172554;
+  --paper: #F3F3EE;
+  --surface: #FAFAF8;
+  --ink: #302B28;
+  --line: #CECEBF;
+  --accent: #F43E01;
+  --accent-deep: #E93B01;
+  --accent-text: #C23101;
+  --olive: #475C05;
+  --danger: #B3261E;
+  --ink-80: color-mix(in srgb, var(--ink) 80%, transparent);
+  --ease: cubic-bezier(.19, 1, .22, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: "Plus Jakarta Sans", "Segoe UI", "Nirmala UI", system-ui, -apple-system, sans-serif;
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Geist", system-ui, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Typography */
+h1, h2, h3, h4, h5, h6, p {
+  margin: 0;
+}
+
+/* Focus styles */
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Screen reader only */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Pipeline grid — responsive like SmartDoc reference */
+.pipeline-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.pipeline-item {
+  border-right: 0;
+}
+
+@media (min-width: 620px) {
+  .pipeline-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pipeline-item:nth-child(odd) {
+    border-right: 1px solid var(--line);
+  }
+}
+
+@media (min-width: 900px) {
+  .pipeline-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .pipeline-item {
+    border-right: 1px solid var(--line);
+  }
+  .pipeline-item:nth-child(4n) {
+    border-right: 0;
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  
+  html {
+    scroll-behavior: auto;
+  }
 }
