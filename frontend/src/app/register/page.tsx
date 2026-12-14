@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ArrowLeft, Home } from "lucide-react";
 import { setAuth } from "@/lib/auth";
 import type { AuthResponse } from "@/types";
 
@@ -82,17 +83,31 @@ export default function RegisterPage() {
         className="hidden md:flex md:col-span-5 flex-col justify-between gap-10 min-h-[460px] p-6"
         style={{ background: "var(--accent)", color: "var(--paper)" }}
       >
-        <span className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--paper)" }}>
-          <span
-            className="inline-block w-5 h-6"
+        <div className="flex items-center justify-between gap-4">
+          <Link href="/" className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--paper)" }}>
+            <span
+              className="inline-block w-5 h-6"
+              style={{
+                background: "var(--paper)",
+                clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+              }}
+              aria-hidden="true"
+            />
+            <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] no-underline px-3 py-1.5 rounded-full border transition-opacity hover:opacity-85"
             style={{
-              background: "var(--paper)",
-              clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+              color: "var(--paper)",
+              borderColor: "color-mix(in srgb, var(--paper) 45%, transparent)",
+              fontFamily: "var(--mono)",
             }}
-            aria-hidden="true"
-          />
-          <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
-        </span>
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Home
+          </Link>
+        </div>
 
         <h3
           className="font-medium tracking-[-0.04em] leading-[0.92]"
@@ -105,9 +120,34 @@ export default function RegisterPage() {
       {/* Right Panel — Form */}
       <form
         onSubmit={handleSubmit}
-        className="md:col-span-6 flex flex-col justify-center gap-[18px] p-10 md:p-10"
+        className="md:col-span-6 flex flex-col justify-center gap-[18px] px-6 py-8 sm:p-10"
         style={{ background: "var(--paper)" }}
       >
+        <div className="flex md:hidden items-center justify-between mb-2">
+          <Link href="/" className="inline-flex items-center gap-2 no-underline" style={{ color: "var(--ink)" }}>
+            <span
+              className="inline-block w-4 h-5"
+              style={{
+                background: "var(--accent)",
+                clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
+              }}
+              aria-hidden="true"
+            />
+            <span className="font-semibold text-xl tracking-[-0.045em]">smartdoc</span>
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] no-underline px-3 py-1.5 rounded-full border"
+            style={{
+              color: "var(--ink)",
+              borderColor: "var(--line)",
+              fontFamily: "var(--mono)",
+            }}
+          >
+            <Home className="w-3.5 h-3.5" />
+            Home
+          </Link>
+        </div>
         <h3 className="font-medium text-[30px] leading-[1] tracking-[-0.03em]" style={{ color: "var(--ink)" }}>
           Create account
         </h3>
@@ -212,7 +252,7 @@ export default function RegisterPage() {
               Use at least 8 characters.
             </p>
           )}
-          <ul className="grid grid-cols-2 gap-2 mt-2 list-none p-0 m-0 text-xs">
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 list-none p-0 m-0 text-xs">
             {[
               { ok: checks.length, label: "8+ characters" },
               { ok: checks.lower, label: "One lowercase" },

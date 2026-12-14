@@ -41,7 +41,7 @@ export default function LandingPage() {
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: "var(--paper)", color: "var(--ink)" }}>
+    <div className="min-h-screen flex flex-col overflow-x-hidden" style={{ background: "var(--paper)", color: "var(--ink)" }}>
       {/* Header — SmartDoc Style */}
       <header className="flex items-center justify-between gap-4 px-[clamp(16px,4vw,32px)] py-5 border-b" style={{ borderColor: "var(--line)" }}>
         <Link href="/" className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--ink)" }}>

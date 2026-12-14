@@ -5,11 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Image as ImageIcon, MessageSquare, RefreshCw } from "lucide-react";
 import { authHeaders, clearAuth, getToken, logoutSession } from "@/lib/auth";
 import type {
   ChatMessageItem,
   ChatSessionItem,
   ChatTurn,
+  GalleryDocumentGroup,
+  GalleryImageItem,
   IngestionProgress,
   PageEvidenceItem,
   RetrievedChunk,
@@ -245,6 +248,12 @@ export default function WorkspacePage() {
   const [pageEvidence, setPageEvidence] = useState<PageEvidenceItem[]>([]);
   const [loadingPageEvidence, setLoadingPageEvidence] = useState(false);
 
+  // Sidebar view & Extracted Images Gallery
+  const [activeView, setActiveView] = useState<"chat" | "images">("chat");
+  const [galleryGroups, setGalleryGroups] = useState<GalleryDocumentGroup[]>([]);
+  const [loadingGallery, setLoadingGallery] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ item: GalleryImageItem; indexInDoc: number } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -277,6 +286,7 @@ export default function WorkspacePage() {
 
   const handleNewChat = useCallback(() => {
     activeStreamIdRef.current = null;
+    setActiveView("chat");
     setTurns([]);
     setSessionId(null);
     setQuestion("");
@@ -285,6 +295,7 @@ export default function WorkspacePage() {
 
   const loadSession = useCallback(async (session: ChatSessionItem) => {
     activeStreamIdRef.current = null;
+    setActiveView("chat");
     setSessionId(session.id);
     setIsSidebarOpen(false);
     setLoadingMessages(true);
@@ -341,6 +352,35 @@ export default function WorkspacePage() {
     },
     []
   );
+
+  const fetchGallery = useCallback(async () => {
+    if (!workspace) return;
+    setLoadingGallery(true);
+    try {
+      const res = await fetch(
+        `${API_URL}/api/v1/sources/images/gallery?workspace_id=${workspace.id}`,
+        { headers: authHeaders() }
+      );
+      if (res.status === 401 || res.status === 403) {
+        await handleLogout();
+        return;
+      }
+      if (res.ok) {
+        const data: GalleryDocumentGroup[] = await res.json();
+        setGalleryGroups(data);
+      }
+    } catch {
+      // Backend unreachable
+    } finally {
+      setLoadingGallery(false);
+    }
+  }, [workspace, handleLogout]);
+
+  const openImagesView = useCallback(() => {
+    setActiveView("images");
+    setIsSidebarOpen(false);
+    fetchGallery();
+  }, [fetchGallery]);
 
   const handleDeleteSession = useCallback(async (targetId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -635,6 +675,7 @@ export default function WorkspacePage() {
       }
       setSources((prev) => prev.filter((s) => s.id !== sourceId));
       setChatUploads((prev) => prev.filter((c) => c.sourceId !== sourceId));
+      setGalleryGroups((prev) => prev.filter((g) => g.source_id !== sourceId));
       setProgressMap((prev) => {
         const next = { ...prev };
         delete next[sourceId];
@@ -764,7 +805,7 @@ export default function WorkspacePage() {
   }
 
   return (
-    <div className="flex h-screen" style={{ background: "var(--paper)", overflow: "hidden" }}>
+    <div className="flex h-[100dvh] w-full overflow-hidden" style={{ background: "var(--paper)" }}>
       {isSidebarOpen && (
         <div
           className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
@@ -806,7 +847,7 @@ export default function WorkspacePage() {
           </button>
         </div>
 
-        <div className="p-3">
+        <div className="p-3 space-y-2">
           <button
             type="button"
             onClick={handleNewChat}
@@ -822,6 +863,38 @@ export default function WorkspacePage() {
             </svg>
             <span className="text-sm font-medium">New chat</span>
           </button>
+
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView("chat");
+                setIsSidebarOpen(false);
+              }}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer border"
+              style={{
+                background: activeView === "chat" ? "var(--paper)" : "transparent",
+                borderColor: activeView === "chat" ? "var(--line)" : "transparent",
+                color: "var(--ink)",
+              }}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              Chats
+            </button>
+            <button
+              type="button"
+              onClick={openImagesView}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer border"
+              style={{
+                background: activeView === "images" ? "var(--paper)" : "transparent",
+                borderColor: activeView === "images" ? "var(--line)" : "transparent",
+                color: "var(--ink)",
+              }}
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              Images
+            </button>
+          </div>
         </div>
 
         {/* Chat History */}
@@ -910,26 +983,156 @@ export default function WorkspacePage() {
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden relative">
-        <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b" style={{ borderColor: "var(--line)" }}>
+      <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
+        <div className="lg:hidden flex items-center justify-between gap-3 px-4 py-3 border-b" style={{ borderColor: "var(--line)" }}>
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(true)}
+              className="p-1.5 -ml-1.5 rounded-lg cursor-pointer"
+              style={{ color: "var(--ink)" }}
+              aria-label="Open menu"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M3 12h18M3 6h18M3 18h18" />
+              </svg>
+            </button>
+            <span className="font-medium text-sm truncate" style={{ color: "var(--ink)" }}>
+              {activeView === "images" ? "Extracted Images" : "Chat"}
+            </span>
+          </div>
           <button
             type="button"
-            onClick={() => setIsSidebarOpen(true)}
-            className="p-1 cursor-pointer"
-            style={{ color: "var(--ink)" }}
+            onClick={() => setShowSourcePanel(true)}
+            className="text-xs px-2.5 py-1 rounded-full border cursor-pointer flex-shrink-0"
+            style={{
+              borderColor: "var(--line)",
+              color: "var(--ink)",
+              fontFamily: "var(--mono)",
+            }}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M3 12h18M3 6h18M3 18h18" />
-            </svg>
+            PDFs ({sources.length})
           </button>
-          <span className="font-medium text-sm" style={{ color: "var(--ink)" }}>
-            Chat
-          </span>
         </div>
 
+        {activeView === "images" ? (
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b" style={{ borderColor: "var(--line)" }}>
+                <div>
+                  <h1 className="text-xl font-medium" style={{ color: "var(--ink)" }}>
+                    Extracted Images
+                  </h1>
+                  <p className="text-xs mt-1" style={{ color: "var(--ink-80)" }}>
+                    Figures, charts, and diagrams extracted from your uploaded PDFs, organized by document and page.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchGallery}
+                  disabled={loadingGallery}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs cursor-pointer disabled:opacity-50"
+                  style={{
+                    background: "var(--surface)",
+                    borderColor: "var(--line)",
+                    color: "var(--ink)",
+                    fontFamily: "var(--mono)",
+                  }}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingGallery ? "animate-spin" : ""}`} />
+                  Refresh
+                </button>
+              </div>
+
+              {loadingGallery && galleryGroups.length === 0 ? (
+                <div className="py-16 text-center text-sm" style={{ color: "var(--ink-80)" }}>
+                  Loading extracted images...
+                </div>
+              ) : galleryGroups.length === 0 ? (
+                <div
+                  className="rounded-2xl border p-8 sm:p-12 text-center space-y-3"
+                  style={{ background: "var(--surface)", borderColor: "var(--line)" }}
+                >
+                  <div
+                    className="w-12 h-12 rounded-full mx-auto flex items-center justify-center border"
+                    style={{ background: "var(--paper)", borderColor: "var(--line)", color: "var(--ink-80)" }}
+                  >
+                    <ImageIcon className="w-5 h-5" />
+                  </div>
+                  <h2 className="text-base font-medium" style={{ color: "var(--ink)" }}>
+                    No extracted images yet
+                  </h2>
+                  <p className="text-xs max-w-md mx-auto" style={{ color: "var(--ink-80)" }}>
+                    Upload PDFs containing figures, charts, or scanned pages and they will appear here organized by document and page.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-8">
+                  {galleryGroups.map((group) => (
+                    <section key={group.source_id} className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-semibold truncate" style={{ color: "var(--ink)" }}>
+                          Document: {group.source_title}
+                        </h2>
+                        <span
+                          className="text-xs px-2.5 py-0.5 rounded-full border"
+                          style={{
+                            background: "var(--surface)",
+                            borderColor: "var(--line)",
+                            color: "var(--ink-80)",
+                            fontFamily: "var(--mono)",
+                          }}
+                        >
+                          {group.images.length} {group.images.length === 1 ? "image" : "images"}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {group.images.map((img, idx) => (
+                          <button
+                            key={img.parent_id}
+                            type="button"
+                            onClick={() => setLightboxImage({ item: img, indexInDoc: idx + 1 })}
+                            className="text-left rounded-xl border overflow-hidden transition-shadow hover:shadow-md cursor-pointer flex flex-col"
+                            style={{
+                              background: "var(--surface)",
+                              borderColor: "var(--line)",
+                            }}
+                          >
+                            <div className="w-full h-44 bg-white border-b flex items-center justify-center p-2" style={{ borderColor: "var(--line)" }}>
+                              <AuthenticatedImage
+                                src={img.image_url}
+                                alt={`${group.source_title} Page ${img.page_number ?? "?"} Extracted Image ${idx + 1}`}
+                                className="max-w-full max-h-full object-contain"
+                              />
+                            </div>
+                            <div className="p-3 space-y-1">
+                              <div
+                                className="text-xs font-medium"
+                                style={{ color: "var(--accent-text)", fontFamily: "var(--mono)" }}
+                              >
+                                Page {img.page_number ?? "?"} – Extracted Image {idx + 1}
+                              </div>
+                              {img.caption && (
+                                <p className="text-xs line-clamp-2 leading-relaxed" style={{ color: "var(--ink-80)" }}>
+                                  {cleanSourceText(img.caption)}
+                                </p>
+                              )}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Chat Messages */}
         <div className="flex-1 overflow-y-auto">
-          <div className="max-w-3xl mx-auto w-full px-4 py-6">
+          <div className="max-w-3xl mx-auto w-full px-3 sm:px-4 py-4 sm:py-6">
             {loadingMessages ? (
               <div className="flex items-center justify-center min-h-[60vh] text-sm" style={{ color: "var(--ink-80)" }}>
                 Loading conversation...
@@ -1082,7 +1285,7 @@ export default function WorkspacePage() {
                                               {citeNum}
                                             </button>
                                             <span
-                                              className="hidden group-hover:block absolute left-0 bottom-full mb-1.5 z-30 w-64 rounded-xl border p-2.5 shadow-md text-xs pointer-events-none"
+                                              className="hidden md:group-hover:block absolute left-0 bottom-full mb-1.5 z-30 w-64 max-w-[calc(100vw-2rem)] rounded-xl border p-2.5 shadow-md text-xs pointer-events-none"
                                               style={{
                                                 background: "var(--surface)",
                                                 borderColor: "var(--line)",
@@ -1262,7 +1465,7 @@ export default function WorkspacePage() {
 
         {/* Input Area */}
         <div style={{ background: "var(--paper)" }}>
-          <div className="max-w-3xl mx-auto w-full px-4 py-4">
+          <div className="max-w-3xl mx-auto w-full px-3 sm:px-4 py-3 sm:py-4">
             {chatUploads.length > 0 && (
               <div className="mb-2.5 flex flex-wrap gap-2">
                 {chatUploads.map((card) => {
@@ -1301,7 +1504,7 @@ export default function WorkspacePage() {
                   return (
                     <div
                       key={card.localId}
-                      className="relative flex items-center gap-2.5 rounded-xl border px-3 py-2 min-w-[210px] max-w-[270px]"
+                      className="relative flex items-center gap-2.5 rounded-xl border px-3 py-2 w-full sm:w-auto sm:min-w-[210px] sm:max-w-[270px]"
                       style={{
                         background: "var(--surface)",
                         borderColor: isError ? "var(--danger)" : "var(--line)",
@@ -1521,6 +1724,8 @@ export default function WorkspacePage() {
             </form>
           </div>
         </div>
+        </>
+        )}
       </div>
 
       {/* Source Panel */}
@@ -1681,7 +1886,7 @@ export default function WorkspacePage() {
             onClick={() => setEvidenceViewer(null)}
           />
           <div
-            className="fixed inset-4 md:inset-y-8 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-full md:max-w-3xl z-50 rounded-2xl border flex flex-col overflow-hidden shadow-xl"
+            className="fixed inset-2 sm:inset-4 md:inset-y-8 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-full md:max-w-3xl z-50 rounded-2xl border flex flex-col overflow-hidden shadow-xl"
             style={{
               background: "var(--paper)",
               borderColor: "var(--line)",
@@ -1861,6 +2066,61 @@ export default function WorkspacePage() {
                       })}
                     </div>
                   )}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Image Gallery Lightbox Modal */}
+      {lightboxImage && (
+        <>
+          <div
+            className="fixed inset-0 bg-black bg-opacity-60 z-50"
+            onClick={() => setLightboxImage(null)}
+          />
+          <div
+            className="fixed inset-2 sm:inset-6 md:inset-y-10 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-full md:max-w-3xl z-50 rounded-2xl border flex flex-col overflow-hidden shadow-xl"
+            style={{ background: "var(--paper)", borderColor: "var(--line)" }}
+          >
+            <div
+              className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b"
+              style={{ background: "var(--surface)", borderColor: "var(--line)" }}
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-semibold truncate" style={{ color: "var(--ink)" }}>
+                  {lightboxImage.item.source_title}
+                </div>
+                <div className="text-xs" style={{ color: "var(--accent-text)", fontFamily: "var(--mono)" }}>
+                  Page {lightboxImage.item.page_number ?? "?"} – Extracted Image {lightboxImage.indexInDoc}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="p-1 text-2xl leading-none cursor-pointer"
+                style={{ color: "var(--ink-80)" }}
+                aria-label="Close image preview"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              <div className="rounded-xl border bg-white p-3 flex items-center justify-center" style={{ borderColor: "var(--line)" }}>
+                <AuthenticatedImage
+                  src={lightboxImage.item.image_url}
+                  alt={`${lightboxImage.item.source_title} Page ${lightboxImage.item.page_number ?? "?"}`}
+                  className="max-w-full max-h-[60dvh] object-contain"
+                />
+              </div>
+              {lightboxImage.item.caption && (
+                <div
+                  className="rounded-xl border p-4 text-sm leading-relaxed whitespace-pre-line"
+                  style={{ background: "var(--surface)", borderColor: "var(--line)", color: "var(--ink)" }}
+                >
+                  {cleanSourceText(lightboxImage.item.caption)}
                 </div>
               )}
             </div>

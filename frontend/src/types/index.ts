@@ -76,6 +76,22 @@ export interface PageEvidenceItem {
   extracted_links: string[];
 }
 
+export interface GalleryImageItem {
+  parent_id: string;
+  source_id: string;
+  source_title: string;
+  page_number?: number | null;
+  chunk_index: number;
+  image_url: string;
+  caption: string;
+}
+
+export interface GalleryDocumentGroup {
+  source_id: string;
+  source_title: string;
+  images: GalleryImageItem[];
+}
+
 export interface CitationItem {
   index: number;
   parent_id: string;

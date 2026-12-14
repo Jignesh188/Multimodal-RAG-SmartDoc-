@@ -166,6 +166,56 @@ async def get_page_evidence(
     ]
 
 
+@router.get("/images/gallery")
+async def get_extracted_images_gallery(
+    workspace_id: str = Query(..., min_length=1, max_length=64),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    """Return all extracted PDF images for a workspace, grouped by document and ordered by page."""
+    await _verify_workspace_owner(workspace_id, current_user["_id"])
+    db = mongo_manager.db
+
+    cursor = (
+        db["raw_evidence"]
+        .find(
+            {
+                "workspace_id": workspace_id,
+                "user_id": current_user["_id"],
+                "kind": "image",
+                "image_url": {"$ne": None},
+            }
+        )
+        .sort([("source_title", 1), ("page_number", 1), ("chunk_index", 1)])
+        .skip(offset)
+    )
+    docs = await cursor.to_list(length=limit)
+
+    grouped: dict[str, dict[str, Any]] = {}
+    for d in docs:
+        sid = d["source_id"]
+        if sid not in grouped:
+            grouped[sid] = {
+                "source_id": sid,
+                "source_title": d.get("source_title", "PDF Document"),
+                "images": [],
+            }
+        grouped[sid]["images"].append(
+            {
+                "parent_id": d["parent_id"],
+                "source_id": sid,
+                "source_title": d.get("source_title", "PDF Document"),
+                "page_number": d.get("page_number"),
+                "chunk_index": d.get("chunk_index", 0),
+                "image_url": d["image_url"],
+                "caption": d.get("raw_content", ""),
+            }
+        )
+
+    return list(grouped.values())
+
+
 @router.get("/images/{workspace_id}/{source_id}/{filename}")
 async def serve_extracted_image(
     workspace_id: str,
