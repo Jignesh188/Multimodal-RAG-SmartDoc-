@@ -31,5 +31,5 @@ pillow>=11.0.0
 PyJWT>=2.9.0
 bcrypt>=4.2.0
 
-# Multilingual Detection (100+ languages)
+# Language Detection
 langdetect>=1.0.9

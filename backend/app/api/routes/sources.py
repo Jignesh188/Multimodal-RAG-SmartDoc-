@@ -129,6 +129,43 @@ async def list_source_jobs(
     return [_to_job_out(d) for d in docs]
 
 
+@router.get("/{source_id}/pages/{page_number}/evidence")
+async def get_page_evidence(
+    source_id: str,
+    page_number: int,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    """Return all extracted text, table, and image elements for a specific PDF page in order."""
+    if page_number < 1:
+        raise HTTPException(status_code=400, detail="Page number must be >= 1.")
+    db = mongo_manager.db
+    source = await db["sources"].find_one({"_id": source_id, "user_id": current_user["_id"]})
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found.")
+
+    cursor = (
+        db["raw_evidence"]
+        .find({"source_id": source_id, "user_id": current_user["_id"], "page_number": page_number})
+        .sort("chunk_index", 1)
+    )
+    docs = await cursor.to_list(length=100)
+    return [
+        {
+            "parent_id": d["parent_id"],
+            "source_id": d["source_id"],
+            "source_title": d.get("source_title", source["title"]),
+            "kind": d["kind"],
+            "page_number": d.get("page_number"),
+            "chunk_index": d.get("chunk_index", 0),
+            "raw_content": d.get("raw_content", ""),
+            "image_url": d.get("image_url"),
+            "language": d.get("language", "en"),
+            "extracted_links": d.get("extracted_links", []),
+        }
+        for d in docs
+    ]
+
+
 @router.get("/images/{workspace_id}/{source_id}/{filename}")
 async def serve_extracted_image(
     workspace_id: str,
@@ -167,26 +204,32 @@ async def delete_source(
         raise HTTPException(status_code=404, detail="Source not found.")
 
     chunk_docs = await db["document_chunks"].find(
-        {"source_id": source_id}, {"pinecone_vector_id": 1}
-    ).to_list(length=10000)
+        {"source_id": source_id, "user_id": current_user["_id"]},
+        {"pinecone_vector_id": 1},
+    ).to_list(length=100000)
     vector_ids = [d["pinecone_vector_id"] for d in chunk_docs if d.get("pinecone_vector_id")]
 
-    ws = await db["workspaces"].find_one({"_id": source["workspace_id"]})
+    ws = await db["workspaces"].find_one({"_id": source["workspace_id"], "user_id": current_user["_id"]})
     deleted_vectors = 0
     if ws and vector_ids:
         deleted_vectors = await pinecone_manager.delete_by_ids(
             ws["pinecone_namespace"], vector_ids
         )
 
-    await db["document_chunks"].delete_many({"source_id": source_id})
-    await db["raw_evidence"].delete_many({"source_id": source_id})
-    await db["ingestion_jobs"].delete_many({"source_id": source_id})
-    await db["sources"].delete_one({"_id": source_id})
+    await db["document_chunks"].delete_many({"source_id": source_id, "user_id": current_user["_id"]})
+    await db["raw_evidence"].delete_many({"source_id": source_id, "user_id": current_user["_id"]})
+    await db["ingestion_jobs"].delete_many({"source_id": source_id, "user_id": current_user["_id"]})
+    await db["sources"].delete_one({"_id": source_id, "user_id": current_user["_id"]})
 
+    settings = get_settings()
     file_path = source.get("file_path")
     if file_path and Path(file_path).is_file():
         Path(file_path).unlink(missing_ok=True)
-    img_dir = Path(get_settings().EXTRACTED_IMAGES_DIR) / source["workspace_id"] / source_id
+    ws_upload_dir = Path(settings.UPLOAD_DIR) / source["workspace_id"]
+    if ws_upload_dir.is_dir():
+        for leftover in ws_upload_dir.glob(f"{source_id}_*"):
+            leftover.unlink(missing_ok=True)
+    img_dir = Path(settings.EXTRACTED_IMAGES_DIR) / source["workspace_id"] / source_id
     if img_dir.exists():
         shutil.rmtree(img_dir, ignore_errors=True)
 

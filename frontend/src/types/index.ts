@@ -58,7 +58,21 @@ export interface RetrievedChunk {
   score: number;
   language: string;
   content_preview: string;
+  full_content?: string | null;
   image_url?: string | null;
+  extracted_links: string[];
+}
+
+export interface PageEvidenceItem {
+  parent_id: string;
+  source_id: string;
+  source_title: string;
+  kind: "text" | "table" | "image";
+  page_number?: number | null;
+  chunk_index: number;
+  raw_content: string;
+  image_url?: string | null;
+  language: string;
   extracted_links: string[];
 }
 

@@ -154,6 +154,7 @@ class RetrievedChunkOut(BaseModel):
     score: float
     language: str = "en"
     content_preview: str
+    full_content: Optional[str] = None
     image_url: Optional[str] = None
     extracted_links: list[str] = Field(default_factory=list)
 

@@ -11,6 +11,8 @@ import type {
   ChatSessionItem,
   ChatTurn,
   IngestionProgress,
+  PageEvidenceItem,
+  RetrievedChunk,
   SourceItem,
   UserProfile,
   WorkspaceItem,
@@ -37,6 +39,152 @@ interface ChatUploadCard {
 interface QueuedUpload {
   localId: string;
   file: File;
+}
+
+interface EvidenceViewerState {
+  chunk: RetrievedChunk;
+  citationIndex: number;
+}
+
+function AuthenticatedImage({
+  src,
+  alt,
+  className = "",
+  style,
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setFailed(false);
+    setObjectUrl(null);
+
+    fetch(`${API_URL}${src}`, { headers: authHeaders() })
+      .then((res) => {
+        if (!res.ok) throw new Error("Image fetch failed");
+        return res.blob();
+      })
+      .then((blob) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setObjectUrl(createdUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [src]);
+
+  if (failed) {
+    return (
+      <div
+        className="rounded-lg border px-3 py-4 text-xs text-center"
+        style={{ borderColor: "var(--line)", color: "var(--ink-80)", background: "var(--paper)" }}
+      >
+        Image preview unavailable
+      </div>
+    );
+  }
+
+  if (!objectUrl) {
+    return (
+      <div
+        className="rounded-lg border animate-pulse flex items-center justify-center text-xs h-28"
+        style={{ borderColor: "var(--line)", color: "var(--ink-80)", background: "var(--paper)" }}
+      >
+        Loading image...
+      </div>
+    );
+  }
+
+  return <img src={objectUrl} alt={alt} className={className} style={style} />;
+}
+
+function cleanSourceText(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/\r\n/g, "\n")
+    // Convert markdown links [label](url) -> label
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+    // Remove markdown table separator rows (e.g. | --- | --- |)
+    .replace(/^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/gm, "")
+    // Convert table pipe rows to readable inline separators
+    .replace(/^\s*\|(.+)\|\s*$/gm, (_, row: string) =>
+      row
+        .split("|")
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .join(" · ")
+    )
+    // Strip markdown heading markers and blockquotes
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    // Strip bullet markers at line start
+    .replace(/^\s*[-*+]\s+/gm, "• ")
+    // Strip bold/italic/underline/code markers
+    .replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,;:!?]|$)/g, "$1$2")
+    .replace(/(^|\s)_([^_\n]+)_(?=\s|[.,;:!?]|$)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    // Remove stray markdown symbols & unnecessary backslashes
+    .replace(/\*\*|__/g, "")
+    .replace(/\\([*_#\[\]()~`>|])/g, "$1")
+    .replace(/\s*\\\s*/g, " ")
+    // Join hyphenated PDF line breaks
+    .replace(/-\n([a-z])/g, "$1")
+    // Normalize whitespace while preserving paragraph breaks
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+function normalizeAiMarkdown(raw: string, maxCitationCount: number): string {
+  if (!raw) return "";
+  let text = raw
+    // Normalize full-width citation brackets like 【1】 or 【1, 3】
+    .replace(/【(\d+(?:\s*,\s*\d+)*)】/g, (_, nums: string) =>
+      nums
+        .split(",")
+        .map((n) => `[${n.trim()}]`)
+        .join(" ")
+    )
+    // Expand comma-separated numeric citations like [1, 2] -> [1] [2]
+    .replace(/\[(\d+(?:\s*,\s*\d+)+)\]/g, (_, nums: string) =>
+      nums
+        .split(",")
+        .map((n) => `[${n.trim()}]`)
+        .join(" ")
+    )
+    // Unescape accidental markdown escapes
+    .replace(/\\([*_#])/g, "$1")
+    // Fix spaces inside bold/underline markers like ** text ** -> **text**
+    .replace(/\*\*\s+([^\n*]+?)\s+\*\*/g, "**$1**")
+    .replace(/__\s+([^\n_]+?)\s+__/g, "__$1__");
+
+  if (maxCitationCount > 0) {
+    text = text.replace(/\[(\d+)\](?!\()/g, (match, numStr: string) => {
+      const n = Number(numStr);
+      if (n >= 1 && n <= maxCitationCount) {
+        return `[${n}](#cite-${n})`;
+      }
+      return match;
+    });
+  }
+  return text;
 }
 
 function groupSessionsByDate(sessions: ChatSessionItem[]): { label: string; items: ChatSessionItem[] }[] {
@@ -93,6 +241,9 @@ export default function WorkspacePage() {
   const [chatSessions, setChatSessions] = useState<ChatSessionItem[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({});
+  const [evidenceViewer, setEvidenceViewer] = useState<EvidenceViewerState | null>(null);
+  const [pageEvidence, setPageEvidence] = useState<PageEvidenceItem[]>([]);
+  const [loadingPageEvidence, setLoadingPageEvidence] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -165,6 +316,31 @@ export default function WorkspacePage() {
       setLoadingMessages(false);
     }
   }, [handleLogout]);
+
+  const openEvidenceViewer = useCallback(
+    async (chunk: RetrievedChunk, citationIndex: number) => {
+      setEvidenceViewer({ chunk, citationIndex });
+      setPageEvidence([]);
+      if (!chunk.source_id || !chunk.page_number) return;
+
+      setLoadingPageEvidence(true);
+      try {
+        const res = await fetch(
+          `${API_URL}/api/v1/sources/${chunk.source_id}/pages/${chunk.page_number}/evidence`,
+          { headers: authHeaders() }
+        );
+        if (res.ok) {
+          const items: PageEvidenceItem[] = await res.json();
+          setPageEvidence(items);
+        }
+      } catch {
+        // Fallback to chunk's own content if page fetch fails
+      } finally {
+        setLoadingPageEvidence(false);
+      }
+    },
+    []
+  );
 
   const handleDeleteSession = useCallback(async (targetId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -458,6 +634,7 @@ export default function WorkspacePage() {
         throw new Error(body.detail || "Failed to delete");
       }
       setSources((prev) => prev.filter((s) => s.id !== sourceId));
+      setChatUploads((prev) => prev.filter((c) => c.sourceId !== sourceId));
       setProgressMap((prev) => {
         const next = { ...prev };
         delete next[sourceId];
@@ -874,43 +1051,96 @@ export default function WorkspacePage() {
                                   h3: ({ node, ...props }) => (
                                     <h3 className="text-base font-bold my-2" {...props} />
                                   ),
+                                  h4: ({ node, ...props }) => (
+                                    <h4 className="text-sm font-semibold my-2" {...props} />
+                                  ),
+                                  strong: ({ node, ...props }) => (
+                                    <strong className="font-semibold" style={{ color: "var(--ink)" }} {...props} />
+                                  ),
                                   blockquote: ({ node, ...props }) => (
                                     <blockquote className="border-l-4 pl-4 my-3 italic" style={{ borderColor: "var(--accent)" }} {...props} />
                                   ),
-                                  a: ({ node, ...props }) => (
-                                    <a className="underline" style={{ color: "var(--accent-text)" }} {...props} />
-                                  ),
+                                  a: ({ href, children, ...props }) => {
+                                    if (href?.startsWith("#cite-")) {
+                                      const citeNum = Number(href.replace("#cite-", ""));
+                                      const citedChunk = turn.retrieved_chunks?.[citeNum - 1];
+                                      if (citedChunk) {
+                                        return (
+                                          <span className="relative inline-block group mx-0.5 align-baseline">
+                                            <button
+                                              type="button"
+                                              onClick={() => openEvidenceViewer(citedChunk, citeNum)}
+                                              className="inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[11px] font-medium leading-none border transition-colors cursor-pointer"
+                                              style={{
+                                                background: "var(--surface)",
+                                                borderColor: "var(--line)",
+                                                color: "var(--accent-text)",
+                                                fontFamily: "var(--mono)",
+                                              }}
+                                              title={`${citedChunk.source_title} · Page ${citedChunk.page_number ?? "?"}`}
+                                            >
+                                              {citeNum}
+                                            </button>
+                                            <span
+                                              className="hidden group-hover:block absolute left-0 bottom-full mb-1.5 z-30 w-64 rounded-xl border p-2.5 shadow-md text-xs pointer-events-none"
+                                              style={{
+                                                background: "var(--surface)",
+                                                borderColor: "var(--line)",
+                                                color: "var(--ink)",
+                                              }}
+                                            >
+                                              <span className="flex items-center justify-between gap-2 mb-1" style={{ fontFamily: "var(--mono)" }}>
+                                                <span className="font-semibold truncate" style={{ color: "var(--accent-text)" }}>
+                                                  [{citeNum}] {citedChunk.source_title}
+                                                </span>
+                                                <span className="flex-shrink-0" style={{ color: "var(--ink-80)" }}>
+                                                  p.{citedChunk.page_number ?? "?"}
+                                                </span>
+                                              </span>
+                                              <span className="block line-clamp-3 leading-snug" style={{ color: "var(--ink-80)" }}>
+                                                {cleanSourceText(citedChunk.content_preview)}
+                                              </span>
+                                            </span>
+                                          </span>
+                                        );
+                                      }
+                                    }
+                                    return (
+                                      <a
+                                        href={href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="underline"
+                                        style={{ color: "var(--accent-text)" }}
+                                        {...props}
+                                      >
+                                        {children}
+                                      </a>
+                                    );
+                                  },
                                 }}
                               >
-                                {turn.content || ''}
+                                {normalizeAiMarkdown(turn.content || "", turn.retrieved_chunks?.length || 0)}
                               </ReactMarkdown>
                             )}
                           </div>
-                          {turn.model_used && (
-                            <div className="space-y-2">
+                          {!turn.isLoading && turn.retrieved_chunks && turn.retrieved_chunks.length > 0 && (
+                            <div className="space-y-2.5">
                               <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--ink-80)", fontFamily: "var(--mono)" }}>
-                                <span>{turn.model_used}</span>
-                                <span>·</span>
-                                <span>{turn.latency_ms}ms</span>
-                                {turn.retrieved_chunks && turn.retrieved_chunks.length > 0 && (
-                                  <>
-                                    <span>·</span>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setExpandedEvidence((prev) => ({
-                                          ...prev,
-                                          [turn.id]: !prev[turn.id],
-                                        }))
-                                      }
-                                      className="underline hover:no-underline cursor-pointer"
-                                    >
-                                      {expandedEvidence[turn.id]
-                                        ? "Hide evidence"
-                                        : `${turn.retrieved_chunks.length} evidence chunks`}
-                                    </button>
-                                  </>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedEvidence((prev) => ({
+                                      ...prev,
+                                      [turn.id]: prev[turn.id] === false ? true : false,
+                                    }))
+                                  }
+                                  className="underline hover:no-underline cursor-pointer"
+                                >
+                                  {expandedEvidence[turn.id] === false
+                                    ? `Show top ${Math.min(3, turn.retrieved_chunks.length)} sources`
+                                    : "Hide evidence"}
+                                </button>
                                 <span>·</span>
                                 <button
                                   type="button"
@@ -921,33 +1151,94 @@ export default function WorkspacePage() {
                                 </button>
                               </div>
 
-                              {expandedEvidence[turn.id] && turn.retrieved_chunks && turn.retrieved_chunks.length > 0 && (
-                                <div className="grid gap-2 pt-1">
-                                  {turn.retrieved_chunks.map((chunk, cIdx) => (
-                                    <div
-                                      key={`${turn.id}_${chunk.parent_id}_${cIdx}`}
-                                      className="rounded-lg p-3 text-xs border"
-                                      style={{
-                                        background: "var(--surface)",
-                                        borderColor: "var(--line)",
-                                        color: "var(--ink)",
-                                      }}
-                                    >
-                                      <div className="flex items-center justify-between gap-2 mb-1" style={{ fontFamily: "var(--mono)", color: "var(--ink-80)" }}>
-                                        <span className="truncate font-medium" style={{ color: "var(--ink)" }}>
-                                          [{cIdx + 1}] {chunk.source_title} · p.{chunk.page_number ?? "?"} · {chunk.kind.toUpperCase()}
-                                        </span>
-                                        <span className="flex-shrink-0">
-                                          score {chunk.score.toFixed(3)}
-                                        </span>
+                              {expandedEvidence[turn.id] !== false &&
+                                turn.retrieved_chunks &&
+                                turn.retrieved_chunks.length > 0 && (() => {
+                                  const top3 = [...turn.retrieved_chunks]
+                                    .sort((a, b) => b.score - a.score)
+                                    .slice(0, 3);
+                                  return (
+                                    <div className="pt-1">
+                                      <div
+                                        className="text-[11px] uppercase tracking-wider mb-2"
+                                        style={{ color: "var(--ink-80)", fontFamily: "var(--mono)" }}
+                                      >
+                                        Top {top3.length} Sources
                                       </div>
-                                      <p className="line-clamp-3 whitespace-pre-wrap" style={{ color: "var(--ink-80)" }}>
-                                        {chunk.content_preview}
-                                      </p>
+                                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                        {top3.map((chunk, rankIdx) => {
+                                          const origIdx =
+                                            turn.retrieved_chunks!.findIndex(
+                                              (c) => c.parent_id === chunk.parent_id
+                                            ) + 1 || rankIdx + 1;
+                                          const bodyText = chunk.full_content || chunk.content_preview;
+                                          return (
+                                            <button
+                                              key={`${turn.id}_${chunk.parent_id}_${rankIdx}`}
+                                              type="button"
+                                              onClick={() => openEvidenceViewer(chunk, origIdx)}
+                                              className="text-left rounded-xl p-3 border transition-colors hover:shadow-sm cursor-pointer flex flex-col gap-2"
+                                              style={{
+                                                background: "var(--surface)",
+                                                borderColor: "var(--line)",
+                                                color: "var(--ink)",
+                                              }}
+                                            >
+                                              <div className="flex items-center justify-between gap-2 w-full">
+                                                <span
+                                                  className="inline-flex items-center gap-1.5 text-xs font-semibold truncate"
+                                                  style={{ color: "var(--ink)" }}
+                                                  title={chunk.source_title}
+                                                >
+                                                  <span
+                                                    className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] flex-shrink-0"
+                                                    style={{
+                                                      background: "var(--accent)",
+                                                      color: "var(--paper)",
+                                                      fontFamily: "var(--mono)",
+                                                    }}
+                                                  >
+                                                    {origIdx}
+                                                  </span>
+                                                  <span className="truncate">{chunk.source_title}</span>
+                                                </span>
+                                              </div>
+
+                                              <div
+                                                className="flex items-center justify-between text-[11px]"
+                                                style={{ color: "var(--ink-80)", fontFamily: "var(--mono)" }}
+                                              >
+                                                <span>
+                                                  Page {chunk.page_number ?? "?"} · {chunk.kind.toUpperCase()}
+                                                </span>
+                                                <span title="Vector cosine similarity score from retrieval">
+                                                  Similarity {chunk.score.toFixed(2)}
+                                                </span>
+                                              </div>
+
+                                              {chunk.kind === "image" && chunk.image_url ? (
+                                                <div className="w-full overflow-hidden rounded-lg border" style={{ borderColor: "var(--line)" }}>
+                                                  <AuthenticatedImage
+                                                    src={chunk.image_url}
+                                                    alt={`Source ${origIdx} from ${chunk.source_title} page ${chunk.page_number ?? "?"}`}
+                                                    className="w-full h-24 object-contain bg-white"
+                                                  />
+                                                </div>
+                                              ) : (
+                                                <p
+                                                  className="text-xs line-clamp-3 leading-relaxed"
+                                                  style={{ color: "var(--ink-80)" }}
+                                                >
+                                                  {cleanSourceText(bodyText)}
+                                                </p>
+                                              )}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
                                     </div>
-                                  ))}
-                                </div>
-                              )}
+                                  );
+                                })()}
                             </div>
                           )}
                         </div>
@@ -1150,10 +1441,38 @@ export default function WorkspacePage() {
                   className="flex-shrink-0 p-2 rounded-lg transition-colors cursor-pointer"
                   style={{ color: "var(--ink-80)" }}
                   title="Upload PDF"
+                  aria-label="Upload PDF"
                 >
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M12 5v14M5 12h14" />
                   </svg>
+                </button>
+
+                {/* Manage PDFs button */}
+                <button
+                  type="button"
+                  onClick={() => setShowSourcePanel(true)}
+                  className="relative flex-shrink-0 p-2 rounded-lg transition-colors cursor-pointer"
+                  style={{ color: "var(--ink-80)" }}
+                  title={`Manage PDFs (${sources.length})`}
+                  aria-label="Manage PDFs"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
+                  </svg>
+                  {sources.length > 0 && (
+                    <span
+                      className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-medium flex items-center justify-center"
+                      style={{
+                        background: "var(--accent)",
+                        color: "var(--paper)",
+                        fontFamily: "var(--mono)",
+                      }}
+                    >
+                      {sources.length}
+                    </span>
+                  )}
                 </button>
 
                 <input
@@ -1291,7 +1610,7 @@ export default function WorkspacePage() {
                               {src.title}
                             </div>
                             <div className="text-xs mt-0.5" style={{ color: "var(--ink-80)" }}>
-                              {src.page_count} pages · {src.detected_language.toUpperCase()}
+                              {src.page_count} pages
                             </div>
                           </div>
                           {!isProcessing && (
@@ -1347,6 +1666,201 @@ export default function WorkspacePage() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Detailed Evidence Viewer Modal */}
+      {evidenceViewer && (
+        <>
+          <div
+            className="fixed inset-0 bg-black bg-opacity-50 z-50"
+            onClick={() => setEvidenceViewer(null)}
+          />
+          <div
+            className="fixed inset-4 md:inset-y-8 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-full md:max-w-3xl z-50 rounded-2xl border flex flex-col overflow-hidden shadow-xl"
+            style={{
+              background: "var(--paper)",
+              borderColor: "var(--line)",
+            }}
+          >
+            <div
+              className="flex items-center justify-between gap-4 px-5 py-4 border-b"
+              style={{ background: "var(--surface)", borderColor: "var(--line)" }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold flex-shrink-0"
+                  style={{
+                    background: "var(--accent)",
+                    color: "var(--paper)",
+                    fontFamily: "var(--mono)",
+                  }}
+                >
+                  {evidenceViewer.citationIndex}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate" style={{ color: "var(--ink)" }}>
+                    {evidenceViewer.chunk.source_title}
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--ink-80)", fontFamily: "var(--mono)" }}
+                    title="Vector cosine similarity score from retrieval"
+                  >
+                    Page {evidenceViewer.chunk.page_number ?? "?"} · {evidenceViewer.chunk.kind.toUpperCase()} · Vector similarity: {evidenceViewer.chunk.score.toFixed(3)}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEvidenceViewer(null)}
+                className="p-1 text-2xl leading-none cursor-pointer"
+                style={{ color: "var(--ink-80)" }}
+                aria-label="Close evidence viewer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Primary Cited Evidence */}
+              <div
+                className="rounded-xl border p-4 space-y-3"
+                style={{
+                  background: "var(--surface)",
+                  borderColor: "var(--line)",
+                  borderLeft: "4px solid var(--accent)",
+                }}
+              >
+                <div
+                  className="text-xs uppercase tracking-wider font-medium"
+                  style={{ color: "var(--accent-text)", fontFamily: "var(--mono)" }}
+                >
+                  Cited Evidence · Page {evidenceViewer.chunk.page_number ?? "?"}
+                </div>
+
+                {evidenceViewer.chunk.kind === "image" && evidenceViewer.chunk.image_url ? (
+                  <div className="space-y-3">
+                    <AuthenticatedImage
+                      src={evidenceViewer.chunk.image_url}
+                      alt={`Extracted figure from ${evidenceViewer.chunk.source_title} page ${evidenceViewer.chunk.page_number ?? "?"}`}
+                      className="w-full max-h-[420px] object-contain rounded-lg border bg-white"
+                      style={{ borderColor: "var(--line)" }}
+                    />
+                    <p className="text-sm leading-relaxed whitespace-pre-line" style={{ color: "var(--ink)" }}>
+                      {cleanSourceText(evidenceViewer.chunk.full_content || evidenceViewer.chunk.content_preview)}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="prose prose-sm max-w-none text-sm leading-relaxed" style={{ color: "var(--ink)" }}>
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        table: ({ ...props }) => (
+                          <div className="overflow-x-auto my-2">
+                            <table className="min-w-full border-collapse text-xs" style={{ borderColor: "var(--line)" }} {...props} />
+                          </div>
+                        ),
+                        th: ({ ...props }) => (
+                          <th className="px-3 py-2 text-left font-semibold border" style={{ borderColor: "var(--line)", background: "var(--paper)" }} {...props} />
+                        ),
+                        td: ({ ...props }) => (
+                          <td className="px-3 py-2 border" style={{ borderColor: "var(--line)" }} {...props} />
+                        ),
+                      }}
+                    >
+                      {evidenceViewer.chunk.full_content || evidenceViewer.chunk.content_preview}
+                    </ReactMarkdown>
+                  </div>
+                )}
+              </div>
+
+              {/* Complete Page Context (Mixed Content: Text, Tables, Images) */}
+              {evidenceViewer.chunk.page_number && (
+                <div className="space-y-3">
+                  <div
+                    className="text-xs uppercase tracking-wider font-medium"
+                    style={{ color: "var(--ink-80)", fontFamily: "var(--mono)" }}
+                  >
+                    Full Page {evidenceViewer.chunk.page_number} Context
+                  </div>
+
+                  {loadingPageEvidence ? (
+                    <div className="text-xs py-4" style={{ color: "var(--ink-80)" }}>
+                      Loading complete page content...
+                    </div>
+                  ) : pageEvidence.length === 0 ? (
+                    <div className="text-xs" style={{ color: "var(--ink-80)" }}>
+                      Showing cited chunk above.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {pageEvidence.map((item) => {
+                        const isMatch = item.parent_id === evidenceViewer.chunk.parent_id;
+                        return (
+                          <div
+                            key={item.parent_id}
+                            className="rounded-xl border p-3.5 space-y-2"
+                            style={{
+                              background: isMatch ? "var(--surface)" : "transparent",
+                              borderColor: isMatch ? "var(--accent)" : "var(--line)",
+                            }}
+                          >
+                            <div
+                              className="flex items-center justify-between text-[11px]"
+                              style={{ color: "var(--ink-80)", fontFamily: "var(--mono)" }}
+                            >
+                              <span>{item.kind.toUpperCase()}</span>
+                              {isMatch && (
+                                <span style={{ color: "var(--accent-text)" }}>MATCHED CHUNK</span>
+                              )}
+                            </div>
+
+                            {item.kind === "image" && item.image_url ? (
+                              <div className="space-y-2">
+                                <AuthenticatedImage
+                                  src={item.image_url}
+                                  alt={`Page ${item.page_number ?? "?"} figure`}
+                                  className="w-full max-h-[320px] object-contain rounded-lg border bg-white"
+                                  style={{ borderColor: "var(--line)" }}
+                                />
+                                {item.raw_content && (
+                                  <p className="text-xs leading-relaxed whitespace-pre-line" style={{ color: "var(--ink-80)" }}>
+                                    {cleanSourceText(item.raw_content)}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="prose prose-sm max-w-none text-xs leading-relaxed" style={{ color: "var(--ink)" }}>
+                                <ReactMarkdown
+                                  remarkPlugins={[remarkGfm]}
+                                  components={{
+                                    table: ({ ...props }) => (
+                                      <div className="overflow-x-auto my-2">
+                                        <table className="min-w-full border-collapse text-xs" style={{ borderColor: "var(--line)" }} {...props} />
+                                      </div>
+                                    ),
+                                    th: ({ ...props }) => (
+                                      <th className="px-3 py-1.5 text-left font-semibold border" style={{ borderColor: "var(--line)", background: "var(--surface)" }} {...props} />
+                                    ),
+                                    td: ({ ...props }) => (
+                                      <td className="px-3 py-1.5 border" style={{ borderColor: "var(--line)" }} {...props} />
+                                    ),
+                                  }}
+                                >
+                                  {item.raw_content}
+                                </ReactMarkdown>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

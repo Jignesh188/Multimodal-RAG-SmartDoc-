@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -24,7 +25,7 @@ from app.services.embeddings import embedding_service
 logger = get_logger("rag_pipeline")
 
 
-def _build_groq_llm() -> ChatGroq:
+def _build_groq_llm(max_tokens: int = 2048, timeout: float = 60.0) -> ChatGroq:
     settings = get_settings()
     if not settings.GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY is not configured in backend/.env")
@@ -32,16 +33,77 @@ def _build_groq_llm() -> ChatGroq:
         api_key=settings.GROQ_API_KEY,
         model=settings.GROQ_MODEL,
         temperature=0.2,
-        max_tokens=2048,
-        timeout=60.0,
+        max_tokens=max_tokens,
+        timeout=timeout,
     )
+
+
+_GREETING_WORDS = {
+    "hi", "hii", "hello", "hey", "hola", "namaste", "yo", "sup",
+    "good morning", "good afternoon", "good evening", "thanks",
+    "thank you", "ok", "okay", "yes", "no", "test", "testing", "help",
+}
+_CONVERSATIONAL_REPLIES: dict[str, str] = {
+    "hi": "Hi! How can I help you with your documents today?",
+    "hii": "Hi! How can I help you with your documents today?",
+    "hello": "Hello! Ask me anything about your uploaded PDFs.",
+    "hey": "Hey! What would you like to know from your documents?",
+    "hola": "Hello! How can I help you with your documents today?",
+    "namaste": "Namaste! How can I help you with your documents today?",
+    "yo": "Hey! How can I help with your PDFs?",
+    "sup": "Hey! How can I help with your PDFs?",
+    "good morning": "Good morning! How can I help you with your documents today?",
+    "good afternoon": "Good afternoon! How can I help you with your documents today?",
+    "good evening": "Good evening! How can I help you with your documents today?",
+    "how are you": "I'm doing well, thanks! Upload a PDF or ask me anything about your documents.",
+    "how are you doing": "I'm doing great, thanks! How can I help with your documents?",
+    "whats up": "Ready to help! Ask me anything about your uploaded PDFs.",
+    "what is up": "Ready to help! Ask me anything about your uploaded PDFs.",
+    "thanks": "You're welcome! Let me know if you have any other questions.",
+    "thank you": "You're welcome! Let me know if you need anything else.",
+    "ok": "Got it! Let me know whenever you're ready with a question.",
+    "okay": "Got it! Let me know whenever you're ready with a question.",
+    "bye": "Goodbye! Feel free to come back anytime.",
+    "goodbye": "Goodbye! Feel free to come back anytime.",
+    "who are you": "I'm SmartDoc, your document assistant. Upload PDFs and ask questions to get cited answers.",
+    "what can you do": "I can read your uploaded PDFs—including text, tables, and images—and answer questions with page citations.",
+}
+_PLACEHOLDER_TITLES = {"New conversation", "PDF Multimodal Session", "New PDF Conversation", ""}
+
+
+def _match_simple_greeting(question: str) -> Optional[str]:
+    """Return an instant reply for simple greetings/conversational messages, else None."""
+    cleaned = re.sub(r"[^\w\s]", "", question.strip().lower())
+    cleaned = " ".join(cleaned.split())
+    if cleaned in _CONVERSATIONAL_REPLIES:
+        return _CONVERSATIONAL_REPLIES[cleaned]
+    return None
+
+
+def _is_generic_or_greeting(text: str) -> bool:
+    cleaned = re.sub(r"[^\w\s]", "", text.strip().lower())
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return True
+    if cleaned in _GREETING_WORDS:
+        return True
+    words = cleaned.split()
+    return len(words) < 2 and len(cleaned) < 12
 
 
 def _derive_session_title(question: str) -> str:
     cleaned = " ".join(question.strip().split())
-    if not cleaned:
+    if not cleaned or _is_generic_or_greeting(cleaned):
         return "New conversation"
     return cleaned if len(cleaned) <= 60 else f"{cleaned[:57].rstrip()}..."
+
+
+def _clean_generated_title(raw: str) -> str:
+    title = raw.strip().strip("\"'`*_#")
+    title = re.sub(r"\s+", " ", title).strip(" .:-")
+    if not title:
+        return ""
+    return title if len(title) <= 60 else f"{title[:57].rstrip()}..."
 
 
 async def _ensure_session(
@@ -49,20 +111,13 @@ async def _ensure_session(
     user_id: str,
     session_id: Optional[str],
     response_language: str,
-    question: str,
 ) -> str:
     db = mongo_manager.db
-    derived_title = _derive_session_title(question)
     if session_id:
         existing = await db["chat_sessions"].find_one(
             {"_id": session_id, "workspace_id": workspace_id, "user_id": user_id}
         )
         if existing:
-            if existing.get("title") in ("PDF Multimodal Session", "New PDF Conversation", ""):
-                await db["chat_sessions"].update_one(
-                    {"_id": session_id},
-                    {"$set": {"title": derived_title}},
-                )
             return session_id
 
     new_id = f"ses_{uuid.uuid4().hex[:16]}"
@@ -72,13 +127,81 @@ async def _ensure_session(
             "_id": new_id,
             "workspace_id": workspace_id,
             "user_id": user_id,
-            "title": derived_title,
+            "title": "New conversation",
+            "title_generated": False,
             "response_language": response_language,
             "created_at": now,
             "updated_at": now,
         }
     )
     return new_id
+
+
+async def _maybe_generate_llm_title(
+    session_id: str,
+    user_id: str,
+    updated_at: datetime,
+) -> None:
+    """Generate a concise ChatGPT-style conversation title via LLM once substantive context exists."""
+    db = mongo_manager.db
+    session = await db["chat_sessions"].find_one({"_id": session_id, "user_id": user_id})
+    if not session:
+        return
+
+    current_title = str(session.get("title", "")).strip()
+    already_generated = bool(session.get("title_generated", False))
+    if (
+        already_generated
+        and current_title not in _PLACEHOLDER_TITLES
+        and not _is_generic_or_greeting(current_title)
+    ):
+        return
+
+    msgs = await (
+        db["chat_messages"]
+        .find({"session_id": session_id, "user_id": user_id})
+        .sort("created_at", 1)
+        .to_list(length=8)
+    )
+    substantive_user_msgs = [
+        m["content"]
+        for m in msgs
+        if m.get("role") == "user" and not _is_generic_or_greeting(str(m.get("content", "")))
+    ]
+    if not substantive_user_msgs:
+        return
+
+    convo_lines = [
+        f"{m['role'].capitalize()}: {str(m.get('content', ''))[:400]}"
+        for m in msgs[-4:]
+    ]
+    fallback = _derive_session_title(substantive_user_msgs[0])
+    new_title = fallback
+
+    try:
+        llm = _build_groq_llm(max_tokens=24, timeout=10.0)
+        res = await llm.ainvoke(
+            [
+                SystemMessage(
+                    content=(
+                        "Generate a concise, professional 3 to 6 word title summarizing the main topic "
+                        "of this conversation. Output ONLY the title text without quotes, markdown, or trailing punctuation."
+                    )
+                ),
+                HumanMessage(content="\n".join(convo_lines)),
+            ]
+        )
+        raw_title = res.content if isinstance(res.content, str) else str(res.content)
+        cleaned = _clean_generated_title(raw_title)
+        if cleaned and not _is_generic_or_greeting(cleaned):
+            new_title = cleaned
+    except Exception as exc:
+        logger.debug("LLM title generation fallback for session=%s: %s", session_id, exc)
+
+    await db["chat_sessions"].update_one(
+        {"_id": session_id, "user_id": user_id},
+        {"$set": {"title": new_title, "title_generated": True, "updated_at": updated_at}},
+    )
 
 
 async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryResponse:
@@ -104,7 +227,6 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
         user_id,
         req.session_id,
         req.response_language,
-        req.question,
     )
     now = datetime.now(timezone.utc)
     user_msg_id = f"msg_{uuid.uuid4().hex[:16]}"
@@ -123,6 +245,54 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
         "created_at": now,
     }
     await db["chat_messages"].insert_one(user_doc)
+
+    # Fast-path for simple greetings & basic conversational messages (no RAG/embeddings)
+    instant_reply = _match_simple_greeting(req.question)
+    if instant_reply is not None:
+        latency_ms = int((time.perf_counter() - start_total) * 1000)
+        asst_msg_id = f"msg_{uuid.uuid4().hex[:16]}"
+        asst_now = datetime.now(timezone.utc)
+        asst_doc = {
+            "_id": asst_msg_id,
+            "session_id": session_id,
+            "workspace_id": req.workspace_id,
+            "user_id": user_id,
+            "role": "assistant",
+            "content": instant_reply,
+            "retrieved_chunks": [],
+            "citations": [],
+            "model_used": None,
+            "latency_ms": latency_ms,
+            "created_at": asst_now,
+        }
+        await db["chat_messages"].insert_one(asst_doc)
+        await db["chat_sessions"].update_one(
+            {"_id": session_id},
+            {"$set": {"updated_at": asst_now}},
+        )
+        return ChatQueryResponse(
+            session_id=session_id,
+            user_message=ChatMessageOut(
+                id=user_msg_id,
+                session_id=session_id,
+                workspace_id=req.workspace_id,
+                role="user",
+                content=req.question,
+                created_at=now,
+            ),
+            assistant_message=ChatMessageOut(
+                id=asst_msg_id,
+                session_id=session_id,
+                workspace_id=req.workspace_id,
+                role="assistant",
+                content=instant_reply,
+                retrieved_chunks=[],
+                citations=[],
+                model_used=None,
+                latency_ms=latency_ms,
+                created_at=asst_now,
+            ),
+        )
 
     # 1. Embed query & search Pinecone
     logger.info("RAG query started | workspace=%s | top_k=%d | question=%s", req.workspace_id, req.top_k, req.question[:80])
@@ -179,6 +349,7 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
                 score=score,
                 language=language,
                 content_preview=raw_text[:500],
+                full_content=raw_text,
                 image_url=image_url,
                 extracted_links=links,
             )
@@ -213,8 +384,8 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
         )
     else:
         lang_instruction = (
-            "Respond in the same language as the user's question."
-            if req.response_language == "auto"
+            "Answer in English by default, or naturally in the language the user writes in (such as Hindi or Gujarati)."
+            if req.response_language in ("auto", "en", "")
             else f"Respond in {req.response_language}."
         )
         system_prompt = (
@@ -262,6 +433,7 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
         {"_id": session_id},
         {"$set": {"updated_at": asst_now}},
     )
+    await _maybe_generate_llm_title(session_id=session_id, user_id=user_id, updated_at=asst_now)
 
     user_out = ChatMessageOut(
         id=user_msg_id,
