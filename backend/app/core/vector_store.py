@@ -132,7 +132,7 @@ class PineconeManager:
             return 0
         settings = get_settings()
         pc = self._get_client()
-        existing = [idx.name for idx in pc.list_indexes()]
+        existing = await asyncio.to_thread(lambda: [idx.name for idx in pc.list_indexes()])
         if settings.PINECONE_INDEX_NAME not in existing:
             return 0
         index = pc.Index(settings.PINECONE_INDEX_NAME)
@@ -148,7 +148,7 @@ class PineconeManager:
         """Delete all vectors belonging to a specific source_id (fallback for pod indexes)."""
         settings = get_settings()
         pc = self._get_client()
-        existing = [idx.name for idx in pc.list_indexes()]
+        existing = await asyncio.to_thread(lambda: [idx.name for idx in pc.list_indexes()])
         if settings.PINECONE_INDEX_NAME not in existing:
             return
         index = pc.Index(settings.PINECONE_INDEX_NAME)
@@ -158,6 +158,22 @@ class PineconeManager:
             namespace=namespace,
         )
         logger.info("Deleted Pinecone vectors namespace=%s source_id=%s", namespace, source_id)
+
+    async def delete_namespace(self, namespace: str) -> None:
+        """Delete all vectors in a workspace namespace."""
+        if not self.is_configured():
+            return
+        try:
+            settings = get_settings()
+            pc = self._get_client()
+            existing = await asyncio.to_thread(lambda: [idx.name for idx in pc.list_indexes()])
+            if settings.PINECONE_INDEX_NAME not in existing:
+                return
+            index = pc.Index(settings.PINECONE_INDEX_NAME)
+            await asyncio.to_thread(index.delete, delete_all=True, namespace=namespace)
+            logger.info("Deleted Pinecone namespace=%s", namespace)
+        except Exception as exc:
+            logger.warning("Pinecone namespace delete warning namespace=%s: %s", namespace, exc)
 
     def is_configured(self) -> bool:
         return bool(get_settings().PINECONE_API_KEY)

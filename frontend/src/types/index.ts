@@ -83,4 +83,28 @@ export interface ChatTurn {
   model_used?: string | null;
   latency_ms?: number | null;
   isLoading?: boolean;
+  isStreaming?: boolean;
+}
+
+export interface ChatSessionItem {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  title: string;
+  response_language: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessageItem {
+  id: string;
+  session_id: string;
+  workspace_id: string;
+  role: "user" | "assistant";
+  content: string;
+  retrieved_chunks: RetrievedChunk[];
+  citations: CitationItem[];
+  model_used?: string | null;
+  latency_ms?: number | null;
+  created_at: string;
 }

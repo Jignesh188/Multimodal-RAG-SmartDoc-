@@ -12,38 +12,41 @@
   --olive: #475C05;
   --danger: #B3261E;
   --ink-80: color-mix(in srgb, var(--ink) 80%, transparent);
+  --mono: ui-monospace, "Geist Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(.19, 1, .22, 1);
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-html {
-  scroll-behavior: smooth;
-}
+  html {
+    scroll-behavior: smooth;
+  }
 
-body {
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: "Geist", system-ui, "Helvetica Neue", Arial, sans-serif;
-  font-weight: 400;
-  font-size: 16px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Geist", system-ui, "Helvetica Neue", Arial, sans-serif;
+    font-weight: 400;
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-/* Typography */
-h1, h2, h3, h4, h5, h6, p {
-  margin: 0;
-}
+  /* Typography */
+  h1, h2, h3, h4, h5, h6, p {
+    margin: 0;
+  }
 
-/* Focus styles */
-:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
+  /* Focus styles */
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
 }
 
 /* Screen reader only */
@@ -100,4 +103,92 @@ h1, h2, h3, h4, h5, h6, p {
   html {
     scroll-behavior: auto;
   }
+}
+
+/* Markdown prose styling */
+.prose {
+  color: var(--ink);
+}
+
+.prose strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.prose em {
+  font-style: italic;
+}
+
+.prose code {
+  font-family: "Geist Mono", "SF Mono", "Monaco", "Courier New", monospace;
+}
+
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+}
+
+.prose th {
+  font-weight: 600;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 0.5rem 1rem;
+}
+
+.prose td {
+  border: 1px solid var(--line);
+  padding: 0.5rem 1rem;
+}
+
+.prose tr:nth-child(even) {
+  background: var(--surface);
+}
+
+.prose a {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.prose a:hover {
+  color: var(--accent-deep);
+}
+
+.prose hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 1.5rem 0;
+}
+
+/* Custom scrollbar for chat */
+.overflow-y-auto::-webkit-scrollbar {
+  width: 8px;
+}
+
+.overflow-y-auto::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.overflow-y-auto::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 4px;
+}
+
+.overflow-y-auto::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-80);
+}
+
+/* Slide in animation for source panel */
+@keyframes slideInRight {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-slideIn {
+  animation: slideInRight 0.3s ease-out;
 }

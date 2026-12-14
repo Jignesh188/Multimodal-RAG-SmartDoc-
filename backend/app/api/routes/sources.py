@@ -4,11 +4,12 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
 from app.core.config import get_settings
 from app.core.database import mongo_manager
+from app.core.rate_limit import enforce_rate_limit
 from app.core.security import get_current_user
 from app.core.vector_store import pinecone_manager
 from app.models.schemas import IngestionJobOut, SourceOut
@@ -68,14 +69,24 @@ async def upload_pdf(
     file: UploadFile = File(...),
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
+    await enforce_rate_limit("pdf_upload", current_user["_id"], max_requests=20, window_seconds=60)
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported currently.")
 
     await _verify_workspace_owner(workspace_id, current_user["_id"])
 
-    file_bytes = await file.read()
+    settings = get_settings()
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    file_bytes = await file.read(max_bytes + 1)
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+    if len(file_bytes) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"PDF exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_MB} MB.",
+        )
+    if not file_bytes.lstrip().startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF document.")
 
     result = await create_and_queue_pdf_ingestion(
         workspace_id=workspace_id,
@@ -93,12 +104,14 @@ async def upload_pdf(
 @router.get("", response_model=list[SourceOut])
 async def list_sources(
     workspace_id: str,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> list[SourceOut]:
     await _verify_workspace_owner(workspace_id, current_user["_id"])
     db = mongo_manager.db
-    cursor = db["sources"].find({"workspace_id": workspace_id}).sort("created_at", -1)
-    docs = await cursor.to_list(length=200)
+    cursor = db["sources"].find({"workspace_id": workspace_id}).sort("created_at", -1).skip(offset)
+    docs = await cursor.to_list(length=limit)
     return [_to_source_out(d) for d in docs]
 
 
@@ -117,11 +130,28 @@ async def list_source_jobs(
 
 
 @router.get("/images/{workspace_id}/{source_id}/{filename}")
-async def serve_extracted_image(workspace_id: str, source_id: str, filename: str) -> FileResponse:
+async def serve_extracted_image(
+    workspace_id: str,
+    source_id: str,
+    filename: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> FileResponse:
+    if (
+        not workspace_id
+        or not source_id
+        or not filename
+        or Path(workspace_id).name != workspace_id
+        or Path(source_id).name != source_id
+        or Path(filename).name != filename
+    ):
+        raise HTTPException(status_code=404, detail="Extracted image not found.")
+
+    await _verify_workspace_owner(workspace_id, current_user["_id"])
+
     settings = get_settings()
     base_dir = Path(settings.EXTRACTED_IMAGES_DIR).resolve()
-    target = (base_dir / workspace_id / source_id / Path(filename).name).resolve()
-    if not str(target).startswith(str(base_dir)) or not target.is_file():
+    target = (base_dir / workspace_id / source_id / filename).resolve()
+    if not target.is_relative_to(base_dir) or not target.is_file():
         raise HTTPException(status_code=404, detail="Extracted image not found.")
     return FileResponse(path=str(target), media_type="image/jpeg")
 

@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -61,6 +62,7 @@ class Settings(BaseSettings):
     PINECONE_DIMENSION: int = 0  # 0 = auto-detect from embedding output
 
     # Concurrency, Chunking & RAG Tuning
+    MAX_UPLOAD_SIZE_MB: int = 50
     MAX_CONCURRENT_INGESTIONS: int = 3
     MAX_CONCURRENT_IMAGE_CAPTIONS: int = 1
     EMBEDDING_BATCH_SIZE: int = 32
@@ -70,6 +72,19 @@ class Settings(BaseSettings):
     MAX_IMAGES_IN_CONTEXT: int = 3
     CACHE_MAX_SIZE: int = 512
     CACHE_TTL_SECONDS: int = 600
+
+    @model_validator(mode="after")
+    def _validate_production_secrets(self) -> "Settings":
+        weak_secrets = {
+            "smartdoc-dev-secret-change-in-production",
+            "change_this_to_a_strong_random_secret_in_production",
+            "",
+        }
+        if self.APP_ENV.lower() == "production" and (
+            self.JWT_SECRET_KEY in weak_secrets or len(self.JWT_SECRET_KEY) < 32
+        ):
+            raise ValueError("JWT_SECRET_KEY must be a strong secret (>=32 chars) in production.")
+        return self
 
     @property
     def cors_origins_list(self) -> List[str]:

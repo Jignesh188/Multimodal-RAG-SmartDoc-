@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+import shutil
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.core.config import get_settings
 from app.core.database import mongo_manager
 from app.core.logger import get_logger
+from app.core.rate_limit import enforce_rate_limit, rate_limit_ip
 from app.core.security import (
-    create_access_token,
+    create_auth_session,
     get_current_user,
     hash_password,
+    revoke_auth_session,
     verify_password,
 )
+from app.core.vector_store import pinecone_manager
 from app.models.collections import Collections
 from app.models.schemas import AuthResponse, LoginRequest, RegisterRequest, UserOut
 
@@ -32,7 +38,8 @@ def _to_user_out(doc: dict[str, Any]) -> UserOut:
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-async def register(payload: RegisterRequest) -> AuthResponse:
+async def register(payload: RegisterRequest, request: Request) -> AuthResponse:
+    await rate_limit_ip(request, "auth_register", max_requests=10, window_seconds=60)
     db = mongo_manager.db
     existing = await db[Collections.USERS].find_one({"email": payload.email})
     if existing:
@@ -74,21 +81,25 @@ async def register(payload: RegisterRequest) -> AuthResponse:
         }
     )
 
-    token = create_access_token(user_id=user_id, email=payload.email)
+    token = await create_auth_session(user_id=user_id, email=payload.email)
     logger.info("Registered new user user_id=%s email=%s workspace=%s", user_id, payload.email, ws_id)
     return AuthResponse(access_token=token, user=_to_user_out(user_doc))
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(payload: LoginRequest) -> AuthResponse:
+async def login(payload: LoginRequest, request: Request) -> AuthResponse:
+    await rate_limit_ip(request, "auth_login", max_requests=15, window_seconds=60)
+    await enforce_rate_limit("auth_login_acct", payload.email, max_requests=10, window_seconds=60)
     db = mongo_manager.db
     user = await db[Collections.USERS].find_one({"email": payload.email})
     if not user or not user.get("password_hash") or not verify_password(payload.password, user["password_hash"]):
+        logger.warning("Failed login attempt email=%s", payload.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
     if not user.get("is_active", True):
+        logger.warning("Blocked login for deactivated account email=%s", payload.email)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This account has been deactivated.",
@@ -100,11 +111,51 @@ async def login(payload: LoginRequest) -> AuthResponse:
         {"$set": {"last_login_at": now, "updated_at": now}},
     )
 
-    token = create_access_token(user_id=user["_id"], email=user["email"])
+    token = await create_auth_session(user_id=user["_id"], email=user["email"])
     logger.info("User signed in user_id=%s email=%s", user["_id"], user["email"])
     return AuthResponse(access_token=token, user=_to_user_out(user))
+
+
+@router.post("/logout")
+async def logout(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, str]:
+    jti = str(current_user.get("_auth_jti", ""))
+    await revoke_auth_session(jti)
+    logger.info("User signed out user_id=%s", current_user["_id"])
+    return {"status": "logged_out"}
 
 
 @router.get("/me", response_model=UserOut)
 async def get_me(current_user: dict[str, Any] = Depends(get_current_user)) -> UserOut:
     return _to_user_out(current_user)
+
+
+@router.delete("/me")
+async def delete_my_account(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, str]:
+    """Delete the authenticated user's account, workspaces, vectors, files, and chat history."""
+    db = mongo_manager.db
+    user_id = current_user["_id"]
+    settings = get_settings()
+
+    workspaces = await db[Collections.WORKSPACES].find({"user_id": user_id}).to_list(length=200)
+    for ws in workspaces:
+        ns = ws.get("pinecone_namespace")
+        if ns:
+            await pinecone_manager.delete_namespace(ns)
+        ws_id = ws["_id"]
+        for base_dir in (settings.UPLOAD_DIR, settings.EXTRACTED_IMAGES_DIR):
+            ws_dir = Path(base_dir) / ws_id
+            if ws_dir.exists():
+                shutil.rmtree(ws_dir, ignore_errors=True)
+
+    await db[Collections.CHAT_MESSAGES].delete_many({"user_id": user_id})
+    await db[Collections.CHAT_SESSIONS].delete_many({"user_id": user_id})
+    await db[Collections.INGESTION_JOBS].delete_many({"user_id": user_id})
+    await db[Collections.RAW_EVIDENCE].delete_many({"user_id": user_id})
+    await db[Collections.DOCUMENT_CHUNKS].delete_many({"user_id": user_id})
+    await db[Collections.SOURCES].delete_many({"user_id": user_id})
+    await db[Collections.WORKSPACES].delete_many({"user_id": user_id})
+    await db[Collections.AUTH_SESSIONS].delete_many({"user_id": user_id})
+    await db[Collections.USERS].delete_one({"_id": user_id})
+
+    logger.info("Deleted user account and all associated data user_id=%s", user_id)
+    return {"status": "deleted", "user_id": user_id}

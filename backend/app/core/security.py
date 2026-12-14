@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -11,6 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core.config import get_settings
 from app.core.database import mongo_manager
 from app.core.logger import get_logger
+from app.models.collections import Collections
 
 logger = get_logger("security")
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -29,17 +31,49 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, email: str) -> str:
+def create_access_token(user_id: str, email: str, jti: str | None = None) -> str:
     settings = get_settings()
     now = datetime.now(timezone.utc)
     expire = now + timedelta(minutes=settings.JWT_EXPIRE_MINUTES)
     payload = {
         "sub": user_id,
         "email": email,
+        "jti": jti or f"jti_{uuid.uuid4().hex}",
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+async def create_auth_session(user_id: str, email: str) -> str:
+    """Create a tracked server-side auth session and return its signed JWT."""
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(minutes=settings.JWT_EXPIRE_MINUTES)
+    jti = f"jti_{uuid.uuid4().hex}"
+
+    db = mongo_manager.db
+    await db[Collections.AUTH_SESSIONS].insert_one(
+        {
+            "_id": jti,
+            "user_id": user_id,
+            "revoked": False,
+            "created_at": now,
+            "expires_at": expires_at,
+        }
+    )
+    return create_access_token(user_id=user_id, email=email, jti=jti)
+
+
+async def revoke_auth_session(jti: str) -> None:
+    """Revoke a server-side auth session immediately on logout."""
+    if not jti:
+        return
+    db = mongo_manager.db
+    await db[Collections.AUTH_SESSIONS].update_one(
+        {"_id": jti},
+        {"$set": {"revoked": True, "revoked_at": datetime.now(timezone.utc)}},
+    )
 
 
 def decode_access_token(token: str) -> dict[str, Any]:
@@ -69,17 +103,33 @@ async def get_current_user(
 
     payload = decode_access_token(credentials.credentials)
     user_id = payload.get("sub")
-    if not user_id:
+    jti = payload.get("jti")
+    if not user_id or not jti:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token subject.",
+            detail="Invalid authentication session.",
         )
 
     db = mongo_manager.db
-    user = await db["users"].find_one({"_id": user_id})
+    session_doc = await db[Collections.AUTH_SESSIONS].find_one(
+        {"_id": jti, "user_id": user_id, "revoked": False}
+    )
+    if not session_doc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has expired or been signed out.",
+        )
+
+    user = await db[Collections.USERS].find_one({"_id": user_id})
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account not found.",
         )
+    if not user.get("is_active", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been deactivated.",
+        )
+    user["_auth_jti"] = jti
     return user

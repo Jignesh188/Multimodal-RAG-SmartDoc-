@@ -48,6 +48,11 @@ class MongoManager:
             IndexModel([("is_active", ASCENDING)], name="ix_users_active"),
         ])
 
+        await db[Collections.AUTH_SESSIONS].create_indexes([
+            IndexModel([("user_id", ASCENDING)], name="ix_auth_sessions_user"),
+            IndexModel([("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_auth_sessions_exp"),
+        ])
+
         await db[Collections.WORKSPACES].create_indexes([
             IndexModel([("user_id", ASCENDING), ("created_at", ASCENDING)], name="ix_workspaces_user_created"),
             IndexModel([("pinecone_namespace", ASCENDING)], unique=True, name="ux_workspaces_ns"),
@@ -101,6 +106,10 @@ class MongoManager:
         await db[Collections.CHAT_MESSAGES].create_indexes([
             IndexModel([("session_id", ASCENDING), ("created_at", ASCENDING)], name="ix_messages_session_created"),
             IndexModel([("user_id", ASCENDING), ("workspace_id", ASCENDING)], name="ix_messages_user_ws"),
+        ])
+
+        await db[Collections.RATE_LIMITS].create_indexes([
+            IndexModel([("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_rate_limits_exp"),
         ])
         logger.info("All MongoDB Atlas collection indexes verified.")
 

@@ -177,6 +177,18 @@ class ChatSessionCreate(BaseModel):
     response_language: str = Field(default="auto", max_length=32)
 
 
+class ChatSessionUpdate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=150)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be empty.")
+        return cleaned
+
+
 class ChatSessionOut(BaseModel):
     id: str
     workspace_id: str

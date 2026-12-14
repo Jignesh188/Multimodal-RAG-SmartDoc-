@@ -32,7 +32,16 @@ def _build_groq_llm() -> ChatGroq:
         api_key=settings.GROQ_API_KEY,
         model=settings.GROQ_MODEL,
         temperature=0.2,
+        max_tokens=2048,
+        timeout=60.0,
     )
+
+
+def _derive_session_title(question: str) -> str:
+    cleaned = " ".join(question.strip().split())
+    if not cleaned:
+        return "New conversation"
+    return cleaned if len(cleaned) <= 60 else f"{cleaned[:57].rstrip()}..."
 
 
 async def _ensure_session(
@@ -40,11 +49,20 @@ async def _ensure_session(
     user_id: str,
     session_id: Optional[str],
     response_language: str,
+    question: str,
 ) -> str:
     db = mongo_manager.db
+    derived_title = _derive_session_title(question)
     if session_id:
-        existing = await db["chat_sessions"].find_one({"_id": session_id, "workspace_id": workspace_id})
+        existing = await db["chat_sessions"].find_one(
+            {"_id": session_id, "workspace_id": workspace_id, "user_id": user_id}
+        )
         if existing:
+            if existing.get("title") in ("PDF Multimodal Session", "New PDF Conversation", ""):
+                await db["chat_sessions"].update_one(
+                    {"_id": session_id},
+                    {"$set": {"title": derived_title}},
+                )
             return session_id
 
     new_id = f"ses_{uuid.uuid4().hex[:16]}"
@@ -54,7 +72,7 @@ async def _ensure_session(
             "_id": new_id,
             "workspace_id": workspace_id,
             "user_id": user_id,
-            "title": "PDF Multimodal Session",
+            "title": derived_title,
             "response_language": response_language,
             "created_at": now,
             "updated_at": now,
@@ -81,7 +99,13 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
         raise ValueError(f"Workspace {req.workspace_id} not found")
     namespace = workspace["pinecone_namespace"]
 
-    session_id = await _ensure_session(req.workspace_id, user_id, req.session_id, req.response_language)
+    session_id = await _ensure_session(
+        req.workspace_id,
+        user_id,
+        req.session_id,
+        req.response_language,
+        req.question,
+    )
     now = datetime.now(timezone.utc)
     user_msg_id = f"msg_{uuid.uuid4().hex[:16]}"
 
@@ -114,18 +138,26 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
     parent_ids = [str(m.get("parent_id", "")) for m in matches if m.get("parent_id")]
     raw_by_parent: dict[str, dict[str, Any]] = {}
     if parent_ids:
-        cursor = db["raw_evidence"].find({"parent_id": {"$in": parent_ids}})
+        cursor = db["raw_evidence"].find(
+            {"parent_id": {"$in": parent_ids}, "workspace_id": req.workspace_id, "user_id": user_id}
+        )
         async for doc in cursor:
             raw_by_parent[doc["parent_id"]] = doc
 
     retrieved_chunks: list[RetrievedChunkOut] = []
     citations: list[CitationOut] = []
     context_blocks: list[str] = []
+    images_in_context = 0
 
-    for idx, match in enumerate(matches, start=1):
+    for match in matches:
         parent_id = str(match.get("parent_id", ""))
         raw = raw_by_parent.get(parent_id, {})
         kind = raw.get("kind", match.get("kind", "text"))
+        if kind == "image":
+            if images_in_context >= req.max_images:
+                continue
+            images_in_context += 1
+        idx = len(citations) + 1
         source_id = raw.get("source_id", match.get("source_id", ""))
         source_title = raw.get("source_title", match.get("source_title", "PDF Document"))
         page_number = raw.get("page_number", match.get("page_number"))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 class Collections:
     USERS = "users"
+    AUTH_SESSIONS = "auth_sessions"
     WORKSPACES = "workspaces"
     SOURCES = "sources"
     DOCUMENT_CHUNKS = "document_chunks"
@@ -17,3 +18,4 @@ class Collections:
     INGESTION_JOBS = "ingestion_jobs"
     CHAT_SESSIONS = "chat_sessions"
     CHAT_MESSAGES = "chat_messages"
+    RATE_LIMITS = "rate_limits"

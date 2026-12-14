@@ -4,9 +4,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.database import mongo_manager
+from app.core.rate_limit import enforce_rate_limit
 from app.core.security import get_current_user
 from app.models.schemas import (
     ChatMessageOut,
@@ -14,6 +15,7 @@ from app.models.schemas import (
     ChatQueryResponse,
     ChatSessionCreate,
     ChatSessionOut,
+    ChatSessionUpdate,
 )
 from app.services.rag_pipeline import execute_rag_query
 
@@ -50,13 +52,22 @@ def _to_message_out(doc: dict[str, Any]) -> ChatMessageOut:
 @router.get("/sessions", response_model=list[ChatSessionOut])
 async def list_sessions(
     workspace_id: str,
+    limit: int = Query(default=100, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> list[ChatSessionOut]:
     db = mongo_manager.db
-    cursor = db["chat_sessions"].find(
-        {"workspace_id": workspace_id, "user_id": current_user["_id"]}
-    ).sort("updated_at", -1)
-    docs = await cursor.to_list(length=50)
+    ws = await db["workspaces"].find_one({"_id": workspace_id, "user_id": current_user["_id"]})
+    if not ws:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+
+    cursor = (
+        db["chat_sessions"]
+        .find({"workspace_id": workspace_id, "user_id": current_user["_id"]})
+        .sort("updated_at", -1)
+        .skip(offset)
+    )
+    docs = await cursor.to_list(length=limit)
     return [_to_session_out(d) for d in docs]
 
 
@@ -88,15 +99,57 @@ async def create_session(
 @router.get("/sessions/{session_id}/messages", response_model=list[ChatMessageOut])
 async def get_session_messages(
     session_id: str,
+    limit: int = Query(default=200, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> list[ChatMessageOut]:
     db = mongo_manager.db
     ses = await db["chat_sessions"].find_one({"_id": session_id, "user_id": current_user["_id"]})
     if not ses:
         raise HTTPException(status_code=404, detail="Session not found.")
-    cursor = db["chat_messages"].find({"session_id": session_id}).sort("created_at", 1)
-    docs = await cursor.to_list(length=200)
+    cursor = (
+        db["chat_messages"]
+        .find({"session_id": session_id, "user_id": current_user["_id"]})
+        .sort("created_at", 1)
+        .skip(offset)
+    )
+    docs = await cursor.to_list(length=limit)
     return [_to_message_out(d) for d in docs]
+
+
+@router.patch("/sessions/{session_id}", response_model=ChatSessionOut)
+async def rename_session(
+    session_id: str,
+    payload: ChatSessionUpdate,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> ChatSessionOut:
+    db = mongo_manager.db
+    now = datetime.now(timezone.utc)
+    res = await db["chat_sessions"].find_one_and_update(
+        {"_id": session_id, "user_id": current_user["_id"]},
+        {"$set": {"title": payload.title, "updated_at": now}},
+        return_document=True,
+    )
+    if not res:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    return _to_session_out(res)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, str]:
+    db = mongo_manager.db
+    res = await db["chat_sessions"].delete_one(
+        {"_id": session_id, "user_id": current_user["_id"]}
+    )
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    await db["chat_messages"].delete_many(
+        {"session_id": session_id, "user_id": current_user["_id"]}
+    )
+    return {"status": "deleted", "session_id": session_id}
 
 
 @router.post("/query", response_model=ChatQueryResponse)
@@ -104,6 +157,7 @@ async def query_rag(
     payload: ChatQueryRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> ChatQueryResponse:
+    await enforce_rate_limit("chat_query", current_user["_id"], max_requests=30, window_seconds=60)
     db = mongo_manager.db
     ws = await db["workspaces"].find_one({"_id": payload.workspace_id, "user_id": current_user["_id"]})
     if not ws:

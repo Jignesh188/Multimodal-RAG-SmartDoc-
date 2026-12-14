@@ -20,6 +20,7 @@ from app.services.vision_captioner import caption_pdf_images
 logger = get_logger("ingestion_service")
 
 _ingestion_semaphore: asyncio.Semaphore | None = None
+_background_tasks: set[asyncio.Task[Any]] = set()
 
 
 def _get_semaphore() -> asyncio.Semaphore:
@@ -74,13 +75,21 @@ async def create_and_queue_pdf_ingestion(
         {"workspace_id": workspace_id, "content_hash": content_hash}
     )
     if existing:
-        logger.info(
-            "Duplicate PDF detected workspace_id=%s filename=%s source_id=%s",
-            workspace_id,
-            filename,
-            existing["_id"],
-        )
-        return {"duplicate": True, "source": existing, "job": None}
+        if existing.get("status") == "failed":
+            old_id = existing["_id"]
+            await db[Collections.DOCUMENT_CHUNKS].delete_many({"source_id": old_id})
+            await db[Collections.RAW_EVIDENCE].delete_many({"source_id": old_id})
+            await db[Collections.INGESTION_JOBS].delete_many({"source_id": old_id})
+            await db[Collections.SOURCES].delete_one({"_id": old_id})
+            logger.info("Cleared previous failed source_id=%s for retry", old_id)
+        else:
+            logger.info(
+                "Duplicate PDF detected workspace_id=%s filename=%s source_id=%s",
+                workspace_id,
+                filename,
+                existing["_id"],
+            )
+            return {"duplicate": True, "source": existing, "job": None}
 
     settings = get_settings()
     source_id = f"src_{uuid.uuid4().hex[:16]}"
@@ -131,7 +140,7 @@ async def create_and_queue_pdf_ingestion(
     await db[Collections.SOURCES].insert_one(source_doc)
     await db[Collections.INGESTION_JOBS].insert_one(job_doc)
 
-    asyncio.create_task(
+    task = asyncio.create_task(
         _run_pdf_ingestion_pipeline(
             source_id=source_id,
             job_id=job_id,
@@ -142,6 +151,8 @@ async def create_and_queue_pdf_ingestion(
             title=safe_name,
         )
     )
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
     return {"duplicate": False, "source": source_doc, "job": job_doc}
 
