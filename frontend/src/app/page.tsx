@@ -2,9 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { clearAuth, getToken } from "@/lib/auth";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+import { clearAuth, getApiUrl, getToken } from "@/lib/auth";
 
 export default function LandingPage() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -17,7 +15,7 @@ export default function LandingPage() {
     }
 
     let cancelled = false;
-    fetch(`${API_URL}/api/v1/auth/me`, {
+    fetch(`${getApiUrl()}/api/v1/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => {

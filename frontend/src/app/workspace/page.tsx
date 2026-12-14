@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Image as ImageIcon, MessageSquare, RefreshCw } from "lucide-react";
-import { authHeaders, clearAuth, getToken, logoutSession } from "@/lib/auth";
+import { authHeaders, clearAuth, getApiUrl, getToken, logoutSession } from "@/lib/auth";
 import type {
   ChatMessageItem,
   ChatSessionItem,
@@ -20,8 +20,6 @@ import type {
   UserProfile,
   WorkspaceItem,
 } from "@/types";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 const THINKING_STATES = [
   "Analyzing your question...",
@@ -69,7 +67,7 @@ function AuthenticatedImage({
     setFailed(false);
     setObjectUrl(null);
 
-    fetch(`${API_URL}${src}`, { headers: authHeaders() })
+    fetch(`${getApiUrl()}${src}`, { headers: authHeaders() })
       .then((res) => {
         if (!res.ok) throw new Error("Image fetch failed");
         return res.blob();
@@ -268,7 +266,7 @@ export default function WorkspacePage() {
   const fetchSessions = useCallback(async () => {
     if (!workspace) return;
     try {
-      const res = await fetch(`${API_URL}/api/v1/chat/sessions?workspace_id=${workspace.id}`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/chat/sessions?workspace_id=${workspace.id}`, {
         headers: authHeaders(),
       });
       if (res.status === 401 || res.status === 403) {
@@ -300,7 +298,7 @@ export default function WorkspacePage() {
     setIsSidebarOpen(false);
     setLoadingMessages(true);
     try {
-      const res = await fetch(`${API_URL}/api/v1/chat/sessions/${session.id}/messages`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/chat/sessions/${session.id}/messages`, {
         headers: authHeaders(),
       });
       if (res.status === 401 || res.status === 403) {
@@ -337,7 +335,7 @@ export default function WorkspacePage() {
       setLoadingPageEvidence(true);
       try {
         const res = await fetch(
-          `${API_URL}/api/v1/sources/${chunk.source_id}/pages/${chunk.page_number}/evidence`,
+          `${getApiUrl()}/api/v1/sources/${chunk.source_id}/pages/${chunk.page_number}/evidence`,
           { headers: authHeaders() }
         );
         if (res.ok) {
@@ -358,7 +356,7 @@ export default function WorkspacePage() {
     setLoadingGallery(true);
     try {
       const res = await fetch(
-        `${API_URL}/api/v1/sources/images/gallery?workspace_id=${workspace.id}`,
+        `${getApiUrl()}/api/v1/sources/images/gallery?workspace_id=${workspace.id}`,
         { headers: authHeaders() }
       );
       if (res.status === 401 || res.status === 403) {
@@ -385,7 +383,7 @@ export default function WorkspacePage() {
   const handleDeleteSession = useCallback(async (targetId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      const res = await fetch(`${API_URL}/api/v1/chat/sessions/${targetId}`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/chat/sessions/${targetId}`, {
         method: "DELETE",
         headers: authHeaders(),
       });
@@ -430,7 +428,7 @@ export default function WorkspacePage() {
 
     const init = async () => {
       try {
-        const meRes = await fetch(`${API_URL}/api/v1/auth/me`, {
+        const meRes = await fetch(`${getApiUrl()}/api/v1/auth/me`, {
           headers: authHeaders(),
         });
         if (!meRes.ok) {
@@ -441,7 +439,7 @@ export default function WorkspacePage() {
         const meData: UserProfile = await meRes.json();
         setUser(meData);
 
-        const wsRes = await fetch(`${API_URL}/api/v1/workspaces`, {
+        const wsRes = await fetch(`${getApiUrl()}/api/v1/workspaces`, {
           headers: authHeaders(),
         });
         if (wsRes.status === 401 || wsRes.status === 403) {
@@ -466,7 +464,7 @@ export default function WorkspacePage() {
   const fetchSources = useCallback(async () => {
     if (!workspace) return;
     try {
-      const res = await fetch(`${API_URL}/api/v1/sources?workspace_id=${workspace.id}`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/sources?workspace_id=${workspace.id}`, {
         headers: authHeaders(),
       });
       if (res.status === 401) {
@@ -479,7 +477,7 @@ export default function WorkspacePage() {
 
         const active = data.filter((s) => s.status === "pending" || s.status === "processing");
         for (const src of active) {
-          const jRes = await fetch(`${API_URL}/api/v1/sources/${src.id}/jobs`, {
+          const jRes = await fetch(`${getApiUrl()}/api/v1/sources/${src.id}/jobs`, {
             headers: authHeaders(),
           });
           if (jRes.ok) {
@@ -542,7 +540,7 @@ export default function WorkspacePage() {
       form.append("workspace_id", workspace.id);
       form.append("file", item.file);
 
-      const res = await fetch(`${API_URL}/api/v1/sources/upload`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/sources/upload`, {
         method: "POST",
         headers: authHeaders(),
         body: form,
@@ -661,7 +659,7 @@ export default function WorkspacePage() {
     setUploadError(null);
     setDeletingId(sourceId);
     try {
-      const res = await fetch(`${API_URL}/api/v1/sources/${sourceId}`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/sources/${sourceId}`, {
         method: "DELETE",
         headers: authHeaders(),
       });
@@ -708,7 +706,7 @@ export default function WorkspacePage() {
     setTurns((prev) => [...prev, userTurn, loadingTurn]);
 
     try {
-      const res = await fetch(`${API_URL}/api/v1/chat/query`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/chat/query`, {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({

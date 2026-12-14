@@ -1,8 +1,21 @@
 import type { UserProfile } from "@/types";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 const TOKEN_KEY = "smartdoc_token";
 const USER_KEY = "smartdoc_user";
+
+export function getApiUrl(): string {
+  if (typeof window === "undefined") {
+    return process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+  }
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
+  }
+  const { hostname, port } = window.location;
+  if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
+    return "http://127.0.0.1:8000";
+  }
+  return "";
+}
 
 function purgeLegacyLocalAuth(): void {
   if (typeof window === "undefined") return;
@@ -52,7 +65,7 @@ export async function logoutSession(): Promise<void> {
   clearAuth();
   if (!token) return;
   try {
-    await fetch(`${API_URL}/api/v1/auth/logout`, {
+    await fetch(`${getApiUrl()}/api/v1/auth/logout`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       keepalive: true,

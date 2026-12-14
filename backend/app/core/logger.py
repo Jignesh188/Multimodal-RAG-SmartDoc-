@@ -11,10 +11,6 @@ from app.core.config import get_settings
 def setup_logging() -> logging.Logger:
     """Configure simple, readable console and file logging for SmartDoc."""
     settings = get_settings()
-    log_dir = Path(settings.LOG_DIR)
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / "smartdoc.log"
-
     root_logger = logging.getLogger("smartdoc")
     if root_logger.handlers:
         return root_logger
@@ -31,18 +27,25 @@ def setup_logging() -> logging.Logger:
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(level)
     console_handler.setFormatter(formatter)
-
-    file_handler = RotatingFileHandler(
-        filename=str(log_file),
-        maxBytes=10 * 1024 * 1024,
-        backupCount=3,
-        encoding="utf-8",
-    )
-    file_handler.setLevel(level)
-    file_handler.setFormatter(formatter)
-
     root_logger.addHandler(console_handler)
-    root_logger.addHandler(file_handler)
+
+    try:
+        log_dir = Path(settings.LOG_DIR)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = log_dir / "smartdoc.log"
+        file_handler = RotatingFileHandler(
+            filename=str(log_file),
+            maxBytes=10 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        file_handler.setLevel(level)
+        file_handler.setFormatter(formatter)
+        root_logger.addHandler(file_handler)
+    except OSError:
+        # Read-only serverless filesystem fallback: console logging only
+        pass
+
     return root_logger
 
 

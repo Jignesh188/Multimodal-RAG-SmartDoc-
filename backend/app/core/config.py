@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import List
@@ -9,6 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ENV_FILE = BACKEND_DIR / ".env"
+_RUNTIME_BASE = Path("/tmp/smartdoc") if os.environ.get("VERCEL") else BACKEND_DIR
 
 
 class Settings(BaseSettings):
@@ -32,9 +34,9 @@ class Settings(BaseSettings):
     JWT_EXPIRE_MINUTES: int = 1440
 
     # Storage paths
-    UPLOAD_DIR: str = str(BACKEND_DIR / "uploads")
-    EXTRACTED_IMAGES_DIR: str = str(BACKEND_DIR / "extracted_images")
-    LOG_DIR: str = str(BACKEND_DIR / "logs")
+    UPLOAD_DIR: str = str(_RUNTIME_BASE / "uploads")
+    EXTRACTED_IMAGES_DIR: str = str(_RUNTIME_BASE / "extracted_images")
+    LOG_DIR: str = str(_RUNTIME_BASE / "logs")
 
     # Groq Reasoning Model
     GROQ_API_KEY: str = ""
