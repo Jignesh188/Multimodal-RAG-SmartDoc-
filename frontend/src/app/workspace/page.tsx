@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Image as ImageIcon, MessageSquare, RefreshCw } from "lucide-react";
-import { authHeaders, clearAuth, getApiUrl, getToken, logoutSession } from "@/lib/auth";
+import { authFetch, getApiUrl, getToken, logoutSession } from "@/lib/auth";
 import type {
   ChatMessageItem,
   ChatSessionItem,
@@ -67,7 +67,11 @@ function AuthenticatedImage({
     setFailed(false);
     setObjectUrl(null);
 
-    fetch(`${getApiUrl()}${src}`, { headers: authHeaders() })
+    if (!src.startsWith("/api/v1/sources/images/")) {
+      setFailed(true);
+      return;
+    }
+    authFetch(`${getApiUrl()}${src}`)
       .then((res) => {
         if (!res.ok) throw new Error("Image fetch failed");
         return res.blob();
@@ -219,6 +223,7 @@ export default function WorkspacePage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceItem | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [authError, setAuthError] = useState(false);
 
   const [sources, setSources] = useState<SourceItem[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, IngestionProgress>>({});
@@ -259,20 +264,16 @@ export default function WorkspacePage() {
 
   const handleLogout = useCallback(async () => {
     activeStreamIdRef.current = null;
-    await logoutSession();
-    router.replace("/login");
+    setAuthChecking(true);
+    const confirmed = await logoutSession();
+    router.replace(confirmed ? "/login" : "/login?logout=unconfirmed");
   }, [router]);
 
   const fetchSessions = useCallback(async () => {
     if (!workspace) return;
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/chat/sessions?workspace_id=${workspace.id}`, {
-        headers: authHeaders(),
-      });
-      if (res.status === 401 || res.status === 403) {
-        await handleLogout();
-        return;
-      }
+      const res = await authFetch(`${getApiUrl()}/api/v1/chat/sessions?workspace_id=${workspace.id}`);
+      if (res.status === 401 || res.status === 403) return;
       if (res.ok) {
         const data: ChatSessionItem[] = await res.json();
         setChatSessions(data);
@@ -280,7 +281,7 @@ export default function WorkspacePage() {
     } catch {
       // Backend unreachable
     }
-  }, [workspace, handleLogout]);
+  }, [workspace]);
 
   const handleNewChat = useCallback(() => {
     activeStreamIdRef.current = null;
@@ -298,13 +299,8 @@ export default function WorkspacePage() {
     setIsSidebarOpen(false);
     setLoadingMessages(true);
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/chat/sessions/${session.id}/messages`, {
-        headers: authHeaders(),
-      });
-      if (res.status === 401 || res.status === 403) {
-        await handleLogout();
-        return;
-      }
+      const res = await authFetch(`${getApiUrl()}/api/v1/chat/sessions/${session.id}/messages`);
+      if (res.status === 401 || res.status === 403) return;
       if (res.ok) {
         const msgs: ChatMessageItem[] = await res.json();
         setTurns(
@@ -321,10 +317,12 @@ export default function WorkspacePage() {
           }))
         );
       }
+    } catch {
+      // Ignore responses interrupted by logout or a session change.
     } finally {
       setLoadingMessages(false);
     }
-  }, [handleLogout]);
+  }, []);
 
   const openEvidenceViewer = useCallback(
     async (chunk: RetrievedChunk, citationIndex: number) => {
@@ -334,9 +332,8 @@ export default function WorkspacePage() {
 
       setLoadingPageEvidence(true);
       try {
-        const res = await fetch(
-          `${getApiUrl()}/api/v1/sources/${chunk.source_id}/pages/${chunk.page_number}/evidence`,
-          { headers: authHeaders() }
+        const res = await authFetch(
+          `${getApiUrl()}/api/v1/sources/${chunk.source_id}/pages/${chunk.page_number}/evidence`
         );
         if (res.ok) {
           const items: PageEvidenceItem[] = await res.json();
@@ -355,14 +352,10 @@ export default function WorkspacePage() {
     if (!workspace) return;
     setLoadingGallery(true);
     try {
-      const res = await fetch(
-        `${getApiUrl()}/api/v1/sources/images/gallery?workspace_id=${workspace.id}`,
-        { headers: authHeaders() }
+      const res = await authFetch(
+        `${getApiUrl()}/api/v1/sources/images/gallery?workspace_id=${workspace.id}`
       );
-      if (res.status === 401 || res.status === 403) {
-        await handleLogout();
-        return;
-      }
+      if (res.status === 401 || res.status === 403) return;
       if (res.ok) {
         const data: GalleryDocumentGroup[] = await res.json();
         setGalleryGroups(data);
@@ -372,7 +365,7 @@ export default function WorkspacePage() {
     } finally {
       setLoadingGallery(false);
     }
-  }, [workspace, handleLogout]);
+  }, [workspace]);
 
   const openImagesView = useCallback(() => {
     setActiveView("images");
@@ -383,14 +376,10 @@ export default function WorkspacePage() {
   const handleDeleteSession = useCallback(async (targetId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/chat/sessions/${targetId}`, {
+      const res = await authFetch(`${getApiUrl()}/api/v1/chat/sessions/${targetId}`, {
         method: "DELETE",
-        headers: authHeaders(),
       });
-      if (res.status === 401 || res.status === 403) {
-        await handleLogout();
-        return;
-      }
+      if (res.status === 401 || res.status === 403) return;
       if (res.ok) {
         setChatSessions((prev) => prev.filter((s) => s.id !== targetId));
         if (sessionId === targetId) {
@@ -402,7 +391,7 @@ export default function WorkspacePage() {
     } catch {
       // Ignore network errors
     }
-  }, [sessionId, handleLogout]);
+  }, [sessionId]);
 
   useEffect(() => {
     if (!asking) return;
@@ -420,66 +409,55 @@ export default function WorkspacePage() {
   }, [question]);
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
+    const endSession = () => {
+      activeStreamIdRef.current = null;
+      setAuthChecking(true);
       router.replace("/login");
+    };
+    if (!getToken()) {
+      endSession();
       return;
     }
-
+    const controller = new AbortController();
+    const { signal } = controller;
+    window.addEventListener("smartdoc-session-ended", endSession);
     const init = async () => {
       try {
-        const meRes = await fetch(`${getApiUrl()}/api/v1/auth/me`, {
-          headers: authHeaders(),
-        });
-        if (!meRes.ok) {
-          clearAuth();
-          router.replace("/login");
-          return;
+        const me = await authFetch(`${getApiUrl()}/api/v1/auth/me`, { signal });
+        if (!me.ok) throw new Error();
+        const profile: UserProfile = await me.json();
+        const ws = await authFetch(`${getApiUrl()}/api/v1/workspaces`, { signal });
+        if (!ws.ok) throw new Error();
+        const list: WorkspaceItem[] = await ws.json();
+        if (!list.length) throw new Error();
+        if (!signal.aborted && getToken()) {
+          setUser(profile);
+          setWorkspace(list[0]);
+          setAuthChecking(false);
         }
-        const meData: UserProfile = await meRes.json();
-        setUser(meData);
-
-        const wsRes = await fetch(`${getApiUrl()}/api/v1/workspaces`, {
-          headers: authHeaders(),
-        });
-        if (wsRes.status === 401 || wsRes.status === 403) {
-          clearAuth();
-          router.replace("/login");
-          return;
-        }
-        if (wsRes.ok) {
-          const list: WorkspaceItem[] = await wsRes.json();
-          if (list.length > 0) setWorkspace(list[0]);
-        }
-        setAuthChecking(false);
       } catch {
-        clearAuth();
-        router.replace("/login");
+        if (!signal.aborted && getToken()) setAuthError(true);
       }
     };
-
     init();
+    return () => {
+      controller.abort();
+      window.removeEventListener("smartdoc-session-ended", endSession);
+    };
   }, [router]);
 
   const fetchSources = useCallback(async () => {
     if (!workspace) return;
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/sources?workspace_id=${workspace.id}`, {
-        headers: authHeaders(),
-      });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      const res = await authFetch(`${getApiUrl()}/api/v1/sources?workspace_id=${workspace.id}`);
+      if (res.status === 401 || res.status === 403) return;
       if (res.ok) {
         const data: SourceItem[] = await res.json();
         setSources(data);
 
         const active = data.filter((s) => s.status === "pending" || s.status === "processing");
         for (const src of active) {
-          const jRes = await fetch(`${getApiUrl()}/api/v1/sources/${src.id}/jobs`, {
-            headers: authHeaders(),
-          });
+          const jRes = await authFetch(`${getApiUrl()}/api/v1/sources/${src.id}/jobs`);
           if (jRes.ok) {
             const jobs: IngestionProgress[] = await jRes.json();
             if (jobs.length > 0) {
@@ -491,7 +469,7 @@ export default function WorkspacePage() {
     } catch {
       // Backend unreachable
     }
-  }, [workspace, handleLogout]);
+  }, [workspace]);
 
   useEffect(() => {
     fetchSources();
@@ -540,15 +518,11 @@ export default function WorkspacePage() {
       form.append("workspace_id", workspace.id);
       form.append("file", item.file);
 
-      const res = await fetch(`${getApiUrl()}/api/v1/sources/upload`, {
+      const res = await authFetch(`${getApiUrl()}/api/v1/sources/upload`, {
         method: "POST",
-        headers: authHeaders(),
         body: form,
       });
-      if (res.status === 401 || res.status === 403) {
-        await handleLogout();
-        return;
-      }
+      if (res.status === 401 || res.status === 403) return;
       const body = await res.json();
       if (!res.ok) {
         throw new Error(body.detail || "Upload failed");
@@ -580,7 +554,7 @@ export default function WorkspacePage() {
       setUploadingCount((prev) => prev - 1);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  }, [workspace, uploadQueue, uploadingCount, handleLogout, fetchSources]);
+  }, [workspace, uploadQueue, uploadingCount, fetchSources]);
 
   useEffect(() => {
     processUploadQueue();
@@ -659,14 +633,10 @@ export default function WorkspacePage() {
     setUploadError(null);
     setDeletingId(sourceId);
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/sources/${sourceId}`, {
+      const res = await authFetch(`${getApiUrl()}/api/v1/sources/${sourceId}`, {
         method: "DELETE",
-        headers: authHeaders(),
       });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      if (res.status === 401 || res.status === 403) return;
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || "Failed to delete");
@@ -706,9 +676,9 @@ export default function WorkspacePage() {
     setTurns((prev) => [...prev, userTurn, loadingTurn]);
 
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/chat/query`, {
+      const res = await authFetch(`${getApiUrl()}/api/v1/chat/query`, {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           workspace_id: workspace.id,
           session_id: sessionId,
@@ -717,10 +687,7 @@ export default function WorkspacePage() {
           response_language: responseLang,
         }),
       });
-      if (res.status === 401 || res.status === 403) {
-        await handleLogout();
-        return;
-      }
+      if (res.status === 401 || res.status === 403) return;
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Query failed");
       setSessionId(data.session_id);
@@ -787,7 +754,7 @@ export default function WorkspacePage() {
     } finally {
       setAsking(false);
     }
-  }, [question, asking, workspace, sessionId, topK, responseLang, handleLogout, fetchSessions]);
+  }, [question, asking, workspace, sessionId, topK, responseLang, fetchSessions]);
 
   if (authChecking) {
     return (
@@ -796,7 +763,12 @@ export default function WorkspacePage() {
         style={{ background: "var(--paper)", color: "var(--ink)" }}
       >
         <div className="text-sm" style={{ color: "var(--ink-80)" }}>
-          Loading workspace...
+          {authError ? (
+            <>
+              Unable to load your workspace.{" "}
+              <button onClick={() => window.location.reload()} className="underline">Retry</button>
+            </>
+          ) : "Loading workspace..."}
         </div>
       </div>
     );

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
@@ -16,33 +17,38 @@ class MongoManager:
     """Async MongoDB Atlas connection manager with connection pooling and normalized indexes."""
 
     def __init__(self) -> None:
+        self._connect_lock = asyncio.Lock()
         self._client: Optional[AsyncIOMotorClient] = None
         self._db: Optional[AsyncIOMotorDatabase] = None
 
     async def connect(self) -> AsyncIOMotorDatabase:
+        async with self._connect_lock:
+            return await self._initialize()
+
+    async def _initialize(self) -> AsyncIOMotorDatabase:
         if self._db is not None:
             return self._db
 
         settings = get_settings()
         logger.info("Connecting to MongoDB Atlas database=%s", settings.MONGODB_DB_NAME)
-        self._client = AsyncIOMotorClient(
+        client = AsyncIOMotorClient(
             settings.MONGODB_URI,
             maxPoolSize=50,
             minPoolSize=5,
             serverSelectionTimeoutMS=5000,
             uuidRepresentation="standard",
         )
-        self._db = self._client[settings.MONGODB_DB_NAME]
+        db = client[settings.MONGODB_DB_NAME]
+        try:
+            await client.admin.command("ping")
+            await self.ensure_indexes(db)
+        except BaseException:
+            client.close()
+            raise
+        self._client, self._db = client, db
+        return db
 
-        await self._client.admin.command("ping")
-        logger.info("MongoDB Atlas connection established.")
-        await self.ensure_indexes()
-        return self._db
-
-    async def ensure_indexes(self) -> None:
-        """Create normalized primary, foreign-key, and deduplication indexes."""
-        db = self.db
-
+    async def ensure_indexes(self, db: AsyncIOMotorDatabase) -> None:
         await db[Collections.USERS].create_indexes([
             IndexModel([("email", ASCENDING)], unique=True, name="ux_users_email"),
             IndexModel([("is_active", ASCENDING)], name="ix_users_active"),

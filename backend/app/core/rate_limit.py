@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import ipaddress
+import os
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, status
@@ -10,7 +13,12 @@ from app.models.collections import Collections
 
 
 def _extract_client_ip(request: Request) -> str:
-    # Prefer direct socket IP; avoid trusting spoofable first X-Forwarded-For entry
+    if os.getenv("VERCEL"):
+        forwarded = request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip()
+        try:
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            pass
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
@@ -21,17 +29,18 @@ async def enforce_rate_limit(
     identifier: str,
     max_requests: int,
     window_seconds: int = 60,
-) -> None:
+) -> str:
     """
     MongoDB-backed fixed-window rate limiter (shared across workers).
     """
     now = datetime.now(timezone.utc)
     bucket = int(now.timestamp() // window_seconds)
-    key = f"{scope}:{identifier}:{bucket}"
+    digest = hashlib.sha256(identifier.encode()).hexdigest() if scope.startswith("auth_") else identifier
+    key = f"{scope}:{digest}:{bucket}"
     expires_at = now + timedelta(seconds=window_seconds + 5)
 
     try:
-        db = mongo_manager.db
+        db = await mongo_manager.connect() if scope.startswith("auth_") else mongo_manager.db
         doc = await db[Collections.RATE_LIMITS].find_one_and_update(
             {"_id": key},
             {
@@ -46,12 +55,14 @@ async def enforce_rate_limit(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Too many requests. Please wait a moment and try again.",
             )
+        return key
     except HTTPException:
         raise
     except Exception:
-        # Fail open only if rate-limit storage is unavailable
-        return
+        if scope.startswith("auth_"):
+            raise HTTPException(503, "Sign-in protection unavailable. Please retry.") from None
+        return ""
 
 
-async def rate_limit_ip(request: Request, scope: str, max_requests: int, window_seconds: int = 60) -> None:
-    await enforce_rate_limit(scope, _extract_client_ip(request), max_requests, window_seconds)
+async def rate_limit_ip(request: Request, scope: str, max_requests: int, window_seconds: int = 60) -> str:
+    return await enforce_rate_limit(scope, _extract_client_ip(request), max_requests, window_seconds)

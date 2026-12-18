@@ -14,7 +14,18 @@ _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 # Authentication
 # ==========================================
 
-class RegisterRequest(BaseModel):
+class PasswordInput(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def check_bcrypt_limit(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 UTF-8 bytes.")
+        return value
+
+
+class RegisterRequest(PasswordInput):
     full_name: str = Field(..., min_length=2, max_length=80)
     email: str = Field(..., min_length=5, max_length=160)
     password: str = Field(..., min_length=8, max_length=128)
@@ -47,9 +58,8 @@ class RegisterRequest(BaseModel):
         return v
 
 
-class LoginRequest(BaseModel):
+class LoginRequest(PasswordInput):
     email: str = Field(..., min_length=5, max_length=160)
-    password: str = Field(..., min_length=1, max_length=128)
 
     @field_validator("email")
     @classmethod

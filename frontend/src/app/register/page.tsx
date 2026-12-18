@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Home } from "lucide-react";
-import { getApiUrl, setAuth } from "@/lib/auth";
+import { getApiUrl, passwordTooLong, setAuth } from "@/lib/auth";
 import type { AuthResponse } from "@/types";
 
 export default function RegisterPage() {
@@ -16,10 +16,10 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
 
   const checks = {
-    length: password.length >= 8,
-    upper: /[A-Z]/.test(password),
-    lower: /[a-z]/.test(password),
-    digit: /\d/.test(password),
+    length: Array.from(password).length >= 8,
+    upper: /\p{Uppercase}/u.test(password),
+    lower: /\p{Lowercase}/u.test(password),
+    digit: /\p{Decimal_Number}/u.test(password),
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -42,6 +42,11 @@ export default function RegisterPage() {
       return;
     }
 
+    if (passwordTooLong(password)) {
+      setError("Password must be at most 72 UTF-8 bytes. Some characters use multiple bytes.");
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch(`${getApiUrl()}/api/v1/auth/register`, {
@@ -53,7 +58,10 @@ export default function RegisterPage() {
           password,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!data || (res.ok && (!data.access_token || !data.user))) {
+        throw new Error("Sign-in service unavailable. Please try again.");
+      }
       if (!res.ok) {
         const detail =
           typeof data.detail === "string"
@@ -247,7 +255,7 @@ export default function RegisterPage() {
           />
           {password && (!checks.length || !checks.upper || !checks.lower || !checks.digit) && (
             <p className="text-xs" style={{ color: "var(--danger)" }}>
-              Use at least 8 characters.
+              Use 8 or more characters with uppercase, lowercase and a number.
             </p>
           )}
           <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 list-none p-0 m-0 text-xs">

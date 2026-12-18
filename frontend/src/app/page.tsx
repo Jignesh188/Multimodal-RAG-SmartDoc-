@@ -22,7 +22,7 @@ export default function LandingPage() {
         if (cancelled) return;
         if (res.ok) {
           setIsLoggedIn(true);
-        } else {
+        } else if ((res.status === 401 || res.status === 403) && getToken() === token) {
           clearAuth();
           setIsLoggedIn(false);
         }

@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Home } from "lucide-react";
-import { getApiUrl, setAuth } from "@/lib/auth";
+import { getApiUrl, passwordTooLong, setAuth } from "@/lib/auth";
 import type { AuthResponse } from "@/types";
 
 export default function LoginPage() {
@@ -13,6 +13,13 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("logout") === "unconfirmed") {
+      setError("Signed out on this tab. The server could not confirm session revocation.");
+      window.history.replaceState(window.history.state, "", "/login");
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,6 +35,11 @@ export default function LoginPage() {
       return;
     }
 
+    if (passwordTooLong(password)) {
+      setError("Password must be at most 72 UTF-8 bytes. Some characters use multiple bytes.");
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch(`${getApiUrl()}/api/v1/auth/login`, {
@@ -35,7 +47,10 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: cleanEmail, password }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!data || (res.ok && (!data.access_token || !data.user))) {
+        throw new Error("Sign-in service unavailable. Please try again.");
+      }
       if (!res.ok) {
         const detail =
           typeof data.detail === "string"

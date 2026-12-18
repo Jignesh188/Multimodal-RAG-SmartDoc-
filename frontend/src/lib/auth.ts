@@ -19,23 +19,30 @@ export function getApiUrl(): string {
 
 function purgeLegacyLocalAuth(): void {
   if (typeof window === "undefined") return;
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  } catch {
+    // A blocked legacy storage area must not prevent session logout.
+  }
 }
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   purgeLegacyLocalAuth();
-  return sessionStorage.getItem(TOKEN_KEY);
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function getStoredUser(): UserProfile | null {
   if (typeof window === "undefined") return null;
   purgeLegacyLocalAuth();
-  const raw = sessionStorage.getItem(USER_KEY);
-  if (!raw) return null;
   try {
-    return JSON.parse(raw) as UserProfile;
+    const raw = sessionStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) as UserProfile : null;
   } catch {
     return null;
   }
@@ -44,33 +51,60 @@ export function getStoredUser(): UserProfile | null {
 export function setAuth(token: string, user: UserProfile): void {
   if (typeof window === "undefined") return;
   purgeLegacyLocalAuth();
-  sessionStorage.setItem(TOKEN_KEY, token);
-  sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+  try {
+    sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    clearAuth();
+    throw new Error("Enable browser session storage to sign in.");
+  }
 }
 
 export function clearAuth(): void {
   if (typeof window === "undefined") return;
   purgeLegacyLocalAuth();
-  sessionStorage.removeItem(TOKEN_KEY);
-  sessionStorage.removeItem(USER_KEY);
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(USER_KEY);
+  } catch {
+    // Storage may be disabled by browser privacy settings.
+  }
 }
 
-export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+export function passwordTooLong(password: string): boolean {
+  return new TextEncoder().encode(password).length > 72;
+}
+
+export async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const token = getToken();
-  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const res = await fetch(url, { ...init, headers });
+  if (token !== getToken()) throw new DOMException("Session changed", "AbortError");
+  if ((res.status === 401 || res.status === 403) && token) {
+    clearAuth();
+    window.dispatchEvent(new Event("smartdoc-session-ended"));
+  }
+  return res;
 }
 
-export async function logoutSession(): Promise<void> {
+export async function logoutSession(): Promise<boolean> {
   const token = getToken();
   clearAuth();
-  if (!token) return;
+  if (!token) return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    await fetch(`${getApiUrl()}/api/v1/auth/logout`, {
+    const res = await fetch(`${getApiUrl()}/api/v1/auth/logout`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       keepalive: true,
+      signal: controller.signal,
     });
+    return res.ok || res.status === 401;
   } catch {
-    // Ignore network errors during logout cleanup
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 import uuid
 from datetime import datetime, timezone
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pymongo.errors import DuplicateKeyError
 
 from app.core.config import get_settings
 from app.core.database import mongo_manager
@@ -41,16 +43,9 @@ def _to_user_out(doc: dict[str, Any]) -> UserOut:
 async def register(payload: RegisterRequest, request: Request) -> AuthResponse:
     await rate_limit_ip(request, "auth_register", max_requests=10, window_seconds=60)
     db = mongo_manager.db
-    existing = await db[Collections.USERS].find_one({"email": payload.email})
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists.",
-        )
-
     now = datetime.now(timezone.utc)
     user_id = f"usr_{uuid.uuid4().hex[:16]}"
-    password_hash = hash_password(payload.password)
+    password_hash = await asyncio.to_thread(hash_password, payload.password)
 
     user_doc = {
         "_id": user_id,
@@ -64,42 +59,54 @@ async def register(payload: RegisterRequest, request: Request) -> AuthResponse:
         "created_at": now,
         "updated_at": now,
     }
-    await db[Collections.USERS].insert_one(user_doc)
 
     # Provision a dedicated default workspace & isolated Pinecone namespace for the user
     ws_id = f"ws_{uuid.uuid4().hex[:12]}"
-    await db[Collections.WORKSPACES].insert_one(
-        {
-            "_id": ws_id,
-            "user_id": user_id,
-            "name": "My Workspace",
-            "description": "Personal multimodal PDF knowledge base",
-            "pinecone_namespace": ws_id,
-            "is_default": True,
-            "created_at": now,
-            "updated_at": now,
-        }
-    )
+    # Publish the account last so a provisioning failure cannot block a retry.
+    # The unique email index decides concurrent registrations.
+    try:
+        await db[Collections.WORKSPACES].insert_one(
+            {
+                "_id": ws_id,
+                "user_id": user_id,
+                "name": "My Workspace",
+                "description": "Personal multimodal PDF knowledge base",
+                "pinecone_namespace": ws_id,
+                "is_default": True,
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
 
-    token = await create_auth_session(user_id=user_id, email=payload.email)
-    logger.info("Registered new user user_id=%s email=%s workspace=%s", user_id, payload.email, ws_id)
+        token = await create_auth_session(user_id=user_id, email=payload.email)
+        await db[Collections.USERS].insert_one(user_doc)
+    except Exception as exc:
+        await db[Collections.AUTH_SESSIONS].delete_many({"user_id": user_id})
+        await db[Collections.WORKSPACES].delete_one({"_id": ws_id, "user_id": user_id})
+        if isinstance(exc, DuplicateKeyError):
+            raise HTTPException(409, "Unable to register. Try signing in instead.") from None
+        raise
+
+    logger.info("Registered new user user_id=%s workspace=%s", user_id, ws_id)
     return AuthResponse(access_token=token, user=_to_user_out(user_doc))
 
 
 @router.post("/login", response_model=AuthResponse)
 async def login(payload: LoginRequest, request: Request) -> AuthResponse:
-    await rate_limit_ip(request, "auth_login", max_requests=15, window_seconds=60)
-    await enforce_rate_limit("auth_login_acct", payload.email, max_requests=10, window_seconds=60)
+    ip_key = await rate_limit_ip(request, "auth_login", max_requests=15, window_seconds=60)
+    account_key = await enforce_rate_limit("auth_login_acct", payload.email, max_requests=10, window_seconds=60)
     db = mongo_manager.db
     user = await db[Collections.USERS].find_one({"email": payload.email})
-    if not user or not user.get("password_hash") or not verify_password(payload.password, user["password_hash"]):
-        logger.warning("Failed login attempt email=%s", payload.email)
+    stored = user.get("password_hash") if user else None
+    valid = await asyncio.to_thread(verify_password, payload.password, stored)
+    if not user or not valid:
+        logger.warning("Invalid login credentials")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
     if not user.get("is_active", True):
-        logger.warning("Blocked login for deactivated account email=%s", payload.email)
+        logger.warning("Blocked login for deactivated account")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This account has been deactivated.",
@@ -111,8 +118,13 @@ async def login(payload: LoginRequest, request: Request) -> AuthResponse:
         {"$set": {"last_login_at": now, "updated_at": now}},
     )
 
+    # Only failed sign-ins count against the two login limits.
+    await db[Collections.RATE_LIMITS].update_many(
+        {"_id": {"$in": [ip_key, account_key]}, "count": {"$gt": 0}},
+        {"$inc": {"count": -1}},
+    )
     token = await create_auth_session(user_id=user["_id"], email=user["email"])
-    logger.info("User signed in user_id=%s email=%s", user["_id"], user["email"])
+    logger.info("User signed in user_id=%s", user["_id"])
     return AuthResponse(access_token=token, user=_to_user_out(user))
 
 

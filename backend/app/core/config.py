@@ -20,6 +20,7 @@ class Settings(BaseSettings):
         env_file=str(ENV_FILE),
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     # Application
@@ -82,11 +83,15 @@ class Settings(BaseSettings):
             "change_this_to_a_strong_random_secret_in_production",
             "",
         }
-        if self.APP_ENV.lower() == "production" and (
-            self.JWT_SECRET_KEY in weak_secrets or len(self.JWT_SECRET_KEY) < 32
+        if self.is_production and (
+            self.JWT_SECRET_KEY.strip() in weak_secrets or len(self.JWT_SECRET_KEY.strip()) < 32
         ):
             raise ValueError("JWT_SECRET_KEY must be a strong secret (>=32 chars) in production.")
         return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.APP_ENV.strip().lower() == "production" or os.getenv("VERCEL_ENV") == "production"
 
     @property
     def cors_origins_list(self) -> List[str]:

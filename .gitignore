@@ -37,3 +37,5 @@ yarn-debug.log*
 pnpm-debug.log*
 *.tsbuildinfo
 next-env.d.ts
+
+PROJECT_AUDIT.md

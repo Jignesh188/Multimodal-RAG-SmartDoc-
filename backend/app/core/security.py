@@ -8,6 +8,7 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pymongo.errors import PyMongoError
 
 from app.core.config import get_settings
 from app.core.database import mongo_manager
@@ -24,8 +25,12 @@ def hash_password(plain_password: str) -> str:
     return hashed.decode("utf-8")
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
+def verify_password(plain_password: str, hashed_password: str | None) -> bool:
     try:
+        if not hashed_password:
+            # Spend the same bcrypt work for unknown accounts.
+            hash_password(plain_password)
+            return False
         return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
     except Exception:
         return False
@@ -79,7 +84,10 @@ async def revoke_auth_session(jti: str) -> None:
 def decode_access_token(token: str) -> dict[str, Any]:
     settings = get_settings()
     try:
-        return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        return jwt.decode(
+            token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["exp", "iat", "sub", "jti"]},
+        )
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -110,9 +118,15 @@ async def get_current_user(
             detail="Invalid authentication session.",
         )
 
-    db = mongo_manager.db
+    try:
+        db = await mongo_manager.connect()
+    except PyMongoError:
+        raise HTTPException(503, "Session verification unavailable. Please retry.") from None
     session_doc = await db[Collections.AUTH_SESSIONS].find_one(
-        {"_id": jti, "user_id": user_id, "revoked": False}
+        {
+            "_id": jti, "user_id": user_id, "revoked": False,
+            "expires_at": {"$gt": datetime.now(timezone.utc)},
+        }
     )
     if not session_doc:
         raise HTTPException(

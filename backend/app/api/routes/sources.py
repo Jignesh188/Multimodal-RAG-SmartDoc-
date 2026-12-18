@@ -235,12 +235,28 @@ async def serve_extracted_image(
 
     await _verify_workspace_owner(workspace_id, current_user["_id"])
 
+    db = mongo_manager.db
+    owner = {"workspace_id": workspace_id, "user_id": current_user["_id"]}
+    source = await db["sources"].find_one({**owner, "_id": source_id, "status": "indexed"})
+    if not source:
+        raise HTTPException(status_code=404, detail="Extracted image not found.")
+
     settings = get_settings()
     base_dir = Path(settings.EXTRACTED_IMAGES_DIR).resolve()
     target = (base_dir / workspace_id / source_id / filename).resolve()
-    if not target.is_relative_to(base_dir) or not target.is_file():
+    image = await db["raw_evidence"].find_one({
+        **owner, "source_id": source_id, "kind": "image",
+        "image_url": f"/api/v1/sources/images/{workspace_id}/{source_id}/{filename}",
+    })
+    if (
+        not image
+        or not image.get("image_path")
+        or Path(image["image_path"]).resolve() != target
+        or not target.is_relative_to(base_dir)
+        or not target.is_file()
+    ):
         raise HTTPException(status_code=404, detail="Extracted image not found.")
-    return FileResponse(path=str(target), media_type="image/jpeg")
+    return FileResponse(path=str(target), media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 @router.delete("/{source_id}")
