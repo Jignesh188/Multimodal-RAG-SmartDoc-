@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass, field
 from io import BytesIO
-from pathlib import Path
+import shutil
+import subprocess
+import time
+from functools import lru_cache
 from typing import Any
 
 import pymupdf as fitz
@@ -16,7 +18,6 @@ from app.core.logger import get_logger
 DetectorFactory.seed = 0
 logger = get_logger("pdf_parser")
 
-URL_REGEX = re.compile(r"https?://[^\s<>\"'\)\]]+", re.IGNORECASE)
 
 
 @dataclass
@@ -24,7 +25,7 @@ class ExtractedElement:
     kind: str  # "text" | "table" | "image"
     page_number: int
     content: str = ""
-    image_path: str = ""
+    image_data: bytes = b""
     image_hash: str = ""
     language: str = "en"
     links: list[str] = field(default_factory=list)
@@ -33,8 +34,10 @@ class ExtractedElement:
 @dataclass
 class ParsedPDFResult:
     page_count: int
+    next_page: int
     detected_language: str
     elements: list[ExtractedElement]
+    warnings: set[str] = field(default_factory=set)
 
 
 def detect_language_safe(text: str, default: str = "en") -> str:
@@ -76,180 +79,164 @@ def _overlap_ratio(a: fitz.Rect, b: fitz.Rect) -> float:
     return (inter.width * inter.height) / area_a
 
 
-def parse_pdf_multimodal(
-    pdf_path: Path,
-    images_output_dir: Path,
-    source_id: str,
-) -> ParsedPDFResult:
-    """
-    Extracts text, Markdown tables (PyMuPDF find_tables), embedded raster images,
-    and vector-drawn figures (PyMuPDF cluster_drawings) from a PDF.
-    - Deduplicates repeated images in O(1) using SHA-256.
-    - Renders scanned/low-text pages as images so scanned Indic text is preserved.
-    """
-    images_output_dir.mkdir(parents=True, exist_ok=True)
-    elements: list[ExtractedElement] = []
-    seen_image_hashes: set[str] = set()
-    all_text_samples: list[str] = []
+class InvalidPDF(ValueError):
+    """Safe diagnostic for the uploader."""
 
-    doc = fitz.open(str(pdf_path))
-    page_count = len(doc)
+
+def render(page, rect):
+    scale = min(150 / 72, 2000 / max(1, rect.width, rect.height))
+    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=rect, colorspace=fitz.csRGB)
+    return pix.tobytes("jpeg")
+
+
+@lru_cache(maxsize=1)
+def ocr_available():
+    return bool(shutil.which("tesseract"))
+
+
+def ocr(image: bytes) -> str:
+    if not ocr_available():
+        return ""
+    try:
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "eng+hin+guj"],
+            input=image, capture_output=True, timeout=25, check=True,
+        )
+        return result.stdout.decode("utf-8", errors="replace").strip()
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+def page_text(page):
+    # Reconstructing every line from sorted words is expensive for books.
+    # When blocks are already in reading order, keep MuPDF's native line breaks.
+    textpage = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)
+    blocks = textpage.extractBLOCKS()
+    if all(a[3] <= b[1] + 1 for a, b in zip(blocks, blocks[1:])):
+        return "\n".join(block[4] for block in blocks).strip()
+    return page.get_text("text", sort=True, textpage=textpage).strip()
+
+
+def parse_pdf_multimodal(pdf: bytes, source_id: str, start: int = 0, count: int = 512) -> ParsedPDFResult:
+    """Parse a bounded page range in memory. No PDF or image paths are created."""
+    elements = []
+    warnings = set()
+    samples = []
+    assets = {}
+    image_cache = {}
+    total_images = total_text = 0
 
     try:
-        for page_idx in range(page_count):
-            page_num = page_idx + 1
-            page = doc[page_idx]
+        doc = fitz.open(stream=pdf, filetype="pdf")
+    except (RuntimeError, ValueError, fitz.FileDataError) as exc:
+        raise InvalidPDF("The PDF is damaged or unreadable.") from exc
 
-            # 1. Extract page hyperlinks
-            page_links: set[str] = set()
-            for link in page.get_links():
-                uri = link.get("uri")
-                if uri and uri.startswith(("http://", "https://")):
-                    page_links.add(uri)
+    with doc:
+        if doc.needs_pass:
+            raise InvalidPDF("Remove the PDF password before uploading.")
+        page_count = len(doc)
+        if not page_count:
+            raise InvalidPDF("This PDF contains no pages.")
+        if not 0 <= start < page_count or count < 1:
+            raise InvalidPDF("Invalid PDF processing range.")
 
-            # 2. Extract page text
-            raw_text = page.get_text("text") or ""
-            for match in URL_REGEX.findall(raw_text):
-                page_links.add(match.rstrip(".,;"))
+        deadline = time.monotonic() + 10
+        next_page = start
+        for index in range(start, min(start + count, page_count)):
+            if index > start and (time.monotonic() >= deadline or total_text >= 3_000_000
+                                  or total_images >= 16 * 1024 * 1024 or len(assets) >= 24):
+                break
+            page = doc[index]
+            number = page.number + 1
+            next_page = index + 1
+            seen = set()
 
-            clean_text = raw_text.strip()
-            if clean_text:
-                all_text_samples.append(clean_text[:1000])
-                page_lang = detect_language_safe(clean_text)
-                elements.append(
-                    ExtractedElement(
-                        kind="text",
-                        page_number=page_num,
-                        content=clean_text,
-                        language=page_lang,
-                        links=sorted(page_links),
-                    )
-                )
+            def add_image(data):
+                nonlocal total_images
+                digest = hashlib.sha256(data).hexdigest()
+                if digest in seen:
+                    return
+                if digest not in assets:
+                    total_images += len(data)
+                    if total_images > 96 * 1024 * 1024 or len(assets) >= 600 or len(data) > 4_000_000:
+                        raise InvalidPDF("This PDF contains too much image data. Split it into smaller PDFs.")
+                    assets[digest] = data
+                seen.add(digest)
+                elements.append(ExtractedElement("image", number, image_data=assets[digest], image_hash=digest))
 
-            # 3. Extract structured tables via PyMuPDF find_tables()
-            table_rects: list[fitz.Rect] = []
-            try:
-                found_tables = page.find_tables()
-                for tbl in getattr(found_tables, "tables", []) or []:
-                    table_rects.append(fitz.Rect(tbl.bbox))
-                    md_table = _table_to_markdown(tbl.extract())
-                    if md_table:
-                        elements.append(
-                            ExtractedElement(
-                                kind="table",
-                                page_number=page_num,
-                                content=md_table,
-                                language=detect_language_safe(md_table),
-                                links=sorted(page_links),
-                            )
-                        )
-            except Exception as exc:
-                logger.warning("Table extraction warning p=%d source_id=%s: %s", page_num, source_id, exc)
+            text = page_text(page)
+            images = page.get_images(full=True)
+            if any(w * h > 32_000_000 for _, _, w, h, *_ in images):
+                raise InvalidPDF("An embedded image exceeds the processing limit.")
+            drawings = page.get_drawings()
+            if not text and not images and not drawings:
+                continue
+            if len(text) < 40 and (images or drawings):
+                scan = render(page, page.rect)
+                with Image.open(BytesIO(scan)) as im:
+                    if im.convert("L").getextrema()[0] >= 248:
+                        continue
+                recognized = ocr(scan)
+                if len(recognized) > len(text):
+                    text = recognized
+                add_image(scan)
+            links = {link["uri"] for link in page.get_links()
+                     if (link.get("uri") or "").startswith(("https://", "http://"))}
+            links = sorted(link for link in links if len(link) <= 2048)[:50]
+            if text:
+                if len(samples) < 5:
+                    samples.append(text[:1000])
+                total_text += len(text)
+                elements.append(ExtractedElement("text", number, text, language=detect_language_safe(text[:1000]), links=links))
 
-            # 4. Extract embedded raster images
-            page_images = page.get_images(full=True)
-            extracted_on_page = 0
-            for img_idx, img_info in enumerate(page_images):
-                xref = img_info[0]
+            table_rects = []
+            # A lone isolated straight rule cannot enclose cells. Keep the
+            # full detector for paths, rectangles, grids and ambiguous cases.
+            single_rule = (len(drawings) == 1 and len(drawings[0]["items"]) == 1
+                           and drawings[0]["items"][0][0] == "l")
+            if drawings and text and not single_rule:
                 try:
-                    base_img = doc.extract_image(xref)
-                    img_bytes = base_img["image"]
-                    img_hash = hashlib.sha256(img_bytes).hexdigest()
-                    if img_hash in seen_image_hashes:
+                    tables = page.find_tables()
+                    for table in tables.tables:
+                        md = _table_to_markdown(table.extract())
+                        if md:
+                            total_text += len(md)
+                            table_rects.append(fitz.Rect(table.bbox))
+                            elements.append(ExtractedElement("table", number, md, language=detect_language_safe(md), links=links))
+                except Exception:
+                    warnings.add("Some tables could not be extracted.")
+                    logger.warning("Table extraction skipped source=%s page=%d", source_id, number)
+            if total_text > 5_000_000:
+                raise InvalidPDF("Too much extracted text. Split the PDF into smaller files.")
+            if seen:
+                continue  # the complete low-text page already includes the figures
+            for info in images:
+                if min(info[2:4]) < 80:
+                    continue
+                if info[0] in image_cache:
+                    add_image(image_cache[info[0]])
+                    continue
+                try:
+                    raw = doc.extract_image(info[0])["image"]
+                    with Image.open(BytesIO(raw)) as im:
+                        im.thumbnail((1400, 1400))
+                        out = BytesIO()
+                        im.convert("RGB").save(out, format="JPEG", quality=85)
+                except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                    warnings.add("Some images could not be extracted.")
+                    logger.warning("Image extraction skipped source=%s page=%d", source_id, number)
+                    continue
+                data = out.getvalue()
+                add_image(data)
+                image_cache[info[0]] = assets[hashlib.sha256(data).hexdigest()]
+            if drawings:
+                for rect in page.cluster_drawings():
+                    if min(rect.width, rect.height) < 100:
                         continue
-
-                    with Image.open(BytesIO(img_bytes)) as pil_img:
-                        w, h = pil_img.size
-                        if w < 80 or h < 80:
-                            continue
-                        pil_img = pil_img.convert("RGB")
-                        pil_img.thumbnail((1400, 1400))
-                        out_name = f"{source_id}_p{page_num}_img{img_idx + 1}_{img_hash[:8]}.jpg"
-                        out_path = images_output_dir / out_name
-                        pil_img.save(out_path, format="JPEG", quality=85, optimize=True)
-
-                    seen_image_hashes.add(img_hash)
-                    extracted_on_page += 1
-                    elements.append(
-                        ExtractedElement(
-                            kind="image",
-                            page_number=page_num,
-                            image_path=str(out_path),
-                            image_hash=img_hash,
-                        )
-                    )
-                except Exception as exc:
-                    logger.debug("Skipping unreadable image xref=%s p=%d: %s", xref, page_num, exc)
-
-            # 5. Extract vector-drawn figures (charts, attention maps, diagrams) via cluster_drawings()
-            try:
-                clusters = page.cluster_drawings()
-                for c_idx, rect in enumerate(clusters):
-                    if rect.width < 100 or rect.height < 100:
-                        continue  # Ignore thin rules/lines
-                    if any(_overlap_ratio(rect, t_rect) >= 0.4 for t_rect in table_rects):
-                        continue  # Ignore table border drawings
-
-                    # Add small padding around the vector figure so labels aren't clipped
-                    padded = fitz.Rect(
-                        max(page.rect.x0, rect.x0 - 12),
-                        max(page.rect.y0, rect.y0 - 12),
-                        min(page.rect.x1, rect.x1 + 12),
-                        min(page.rect.y1, rect.y1 + 12),
-                    )
-                    pix = page.get_pixmap(clip=padded, dpi=150)
-                    img_bytes = pix.tobytes("jpeg")
-                    img_hash = hashlib.sha256(img_bytes).hexdigest()
-                    if img_hash in seen_image_hashes:
+                    if any(_overlap_ratio(rect, t) >= 0.4 for t in table_rects):
                         continue
+                    add_image(render(page, (rect + (-12, -12, 12, 12)) & page.rect))
 
-                    out_name = f"{source_id}_p{page_num}_vec{c_idx + 1}_{img_hash[:8]}.jpg"
-                    out_path = images_output_dir / out_name
-                    out_path.write_bytes(img_bytes)
-                    seen_image_hashes.add(img_hash)
-                    extracted_on_page += 1
-                    elements.append(
-                        ExtractedElement(
-                            kind="image",
-                            page_number=page_num,
-                            image_path=str(out_path),
-                            image_hash=img_hash,
-                        )
-                    )
-            except Exception as exc:
-                logger.debug("Vector drawing cluster skip p=%d: %s", page_num, exc)
-
-            # 6. Scanned/image-only page fallback
-            if len(clean_text) < 40 and extracted_on_page == 0:
-                pix = page.get_pixmap(dpi=150)
-                img_bytes = pix.tobytes("jpeg")
-                img_hash = hashlib.sha256(img_bytes).hexdigest()
-                if img_hash not in seen_image_hashes:
-                    out_name = f"{source_id}_p{page_num}_render_{img_hash[:8]}.jpg"
-                    out_path = images_output_dir / out_name
-                    out_path.write_bytes(img_bytes)
-                    seen_image_hashes.add(img_hash)
-                    elements.append(
-                        ExtractedElement(
-                            kind="image",
-                            page_number=page_num,
-                            image_path=str(out_path),
-                            image_hash=img_hash,
-                        )
-                    )
-    finally:
-        doc.close()
-
-    doc_lang = detect_language_safe("\n".join(all_text_samples[:5]))
-    logger.info(
-        "Parsed PDF source_id=%s pages=%d elements=%d lang=%s",
-        source_id,
-        page_count,
-        len(elements),
-        doc_lang,
-    )
-    return ParsedPDFResult(
-        page_count=page_count,
-        detected_language=doc_lang,
-        elements=elements,
-    )
+    if not elements and start == 0 and next_page == page_count:
+        raise InvalidPDF("No readable content was found in this PDF.")
+    return ParsedPDFResult(page_count, next_page, detect_language_safe("\n".join(samples)), elements, warnings)

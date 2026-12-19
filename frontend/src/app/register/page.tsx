@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Home } from "lucide-react";
+import { Check, Circle, Eye, EyeOff, FileText, Layers } from "lucide-react";
+import { Brand, studio } from "../Brand";
 import { getApiUrl, passwordTooLong, setAuth } from "@/lib/auth";
 import type { AuthResponse } from "@/types";
 
@@ -15,6 +16,7 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [confirm, setConfirm] = useState("");
   const checks = {
     length: Array.from(password).length >= 8,
     upper: /\p{Uppercase}/u.test(password),
@@ -22,6 +24,7 @@ export default function RegisterPage() {
     digit: /\p{Decimal_Number}/u.test(password),
   };
 
+  const [visible, show] = useState(false);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -43,10 +46,16 @@ export default function RegisterPage() {
     }
 
     if (passwordTooLong(password)) {
-      setError("Password must be at most 72 UTF-8 bytes. Some characters use multiple bytes.");
+      setError(
+        "Password must be at most 72 UTF-8 bytes. Some characters use multiple bytes.",
+      );
       return;
     }
 
+    if (password !== confirm) {
+      setError("Passwords do not match.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`${getApiUrl()}/api/v1/auth/register`, {
@@ -76,249 +85,122 @@ export default function RegisterPage() {
       setAuth(authData.access_token, authData.user);
       router.push("/workspace");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create account.");
+      setError(
+        err instanceof Error ? err.message : "Unable to create account.",
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen grid grid-cols-1 md:grid-cols-11" style={{ background: "var(--paper)" }}>
-      {/* Left Panel — Orange Accent */}
-      <div
-        className="hidden md:flex md:col-span-5 flex-col justify-between gap-10 min-h-[460px] p-6"
-        style={{ background: "var(--accent)", color: "var(--paper)" }}
-      >
-        <div className="flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--paper)" }}>
-            <span
-              className="inline-block w-5 h-6"
-              style={{
-                background: "var(--paper)",
-                clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
-              }}
-              aria-hidden="true"
-            />
-            <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] no-underline px-3 py-1.5 rounded-full border transition-opacity hover:opacity-85"
-            style={{
-              color: "var(--paper)",
-              borderColor: "color-mix(in srgb, var(--paper) 45%, transparent)",
-              fontFamily: "var(--mono)",
-            }}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Home
-          </Link>
-        </div>
-
-        <h3
-          className="font-medium tracking-[-0.04em] leading-[0.92]"
-          style={{ fontSize: "clamp(32px, 6vw, 56px)" }}
-        >
-          Your PDFs, answerable.
-        </h3>
-      </div>
-
-      {/* Right Panel — Form */}
-      <form
-        onSubmit={handleSubmit}
-        className="md:col-span-6 flex flex-col justify-center gap-[18px] px-6 py-8 sm:p-10"
-        style={{ background: "var(--paper)" }}
-      >
-        <div className="flex md:hidden items-center justify-between mb-2">
-          <Link href="/" className="inline-flex items-center gap-2 no-underline" style={{ color: "var(--ink)" }}>
-            <span
-              className="inline-block w-4 h-5"
-              style={{
-                background: "var(--accent)",
-                clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
-              }}
-              aria-hidden="true"
-            />
-            <span className="font-semibold text-xl tracking-[-0.045em]">smartdoc</span>
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] no-underline px-3 py-1.5 rounded-full border"
-            style={{
-              color: "var(--ink)",
-              borderColor: "var(--line)",
-              fontFamily: "var(--mono)",
-            }}
-          >
-            <Home className="w-3.5 h-3.5" />
-            Home
-          </Link>
-        </div>
-        <h3 className="font-medium text-[30px] leading-[1] tracking-[-0.03em]" style={{ color: "var(--ink)" }}>
-          Create account
-        </h3>
-
-        {error && (
-          <div
-            className="text-xs rounded px-3.5 py-2.5 border"
-            style={{
-              color: "var(--danger)",
-              background: "#FEF2F2",
-              borderColor: "#FECACA",
-            }}
-          >
-            {error}
-          </div>
-        )}
-
-        <div className="flex flex-col gap-2">
-          <label
-            htmlFor="fullName"
-            className="uppercase tracking-[0.08em] text-xs font-normal"
-            style={{
-              color: "var(--ink-80)",
-              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
-            }}
-          >
-            Full name
-          </label>
-          <input
-            id="fullName"
-            type="text"
-            autoComplete="name"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            placeholder="Jignesh Prajapati"
-            className="h-[46px] px-[14px] border rounded-lg transition-colors"
-            style={{
-              borderColor: "var(--line)",
-              background: "var(--paper)",
-              color: "var(--ink)",
-              fontSize: "16px",
-            }}
-          />
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <label
-            htmlFor="email"
-            className="uppercase tracking-[0.08em] text-xs font-normal"
-            style={{
-              color: "var(--ink-80)",
-              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
-            }}
-          >
-            Email
-          </label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
-            className="h-[46px] px-[14px] border rounded-lg transition-colors"
-            style={{
-              borderColor: "var(--line)",
-              background: "var(--paper)",
-              color: "var(--ink)",
-              fontSize: "16px",
-            }}
-          />
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <label
-            htmlFor="password"
-            className="uppercase tracking-[0.08em] text-xs font-normal"
-            style={{
-              color: "var(--ink-80)",
-              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
-            }}
-          >
-            Password
-          </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Minimum 8 characters"
-            className="h-[46px] px-[14px] border rounded-lg transition-colors"
-            style={{
-              borderColor: password && (!checks.length || !checks.upper || !checks.lower || !checks.digit) ? "var(--danger)" : "var(--line)",
-              background: "var(--paper)",
-              color: "var(--ink)",
-              fontSize: "16px",
-            }}
-          />
-          {password && (!checks.length || !checks.upper || !checks.lower || !checks.digit) && (
-            <p className="text-xs" style={{ color: "var(--danger)" }}>
-              Use 8 or more characters with uppercase, lowercase and a number.
+    <div className={studio + " account"}>
+      <aside>
+        <Brand />
+        <div>
+          <h1>Turn dense PDFs into a searchable knowledge base.</h1>
+          <div className="card sample">
+            <strong>
+              <Layers /> Multimodal indexing
+            </strong>
+            <p>
+              Text, tables and captioned figures stay together in your
+              workspace.
             </p>
-          )}
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 list-none p-0 m-0 text-xs">
-            {[
-              { ok: checks.length, label: "8+ characters" },
-              { ok: checks.lower, label: "One lowercase" },
-              { ok: checks.upper, label: "One uppercase" },
-              { ok: checks.digit, label: "One number" },
-            ].map((rule) => (
-              <li
-                key={rule.label}
-                className="flex items-center gap-2"
-                style={{ color: rule.ok ? "var(--ink)" : "var(--ink-80)" }}
-              >
-                <span
-                  className="inline-block w-[10px] h-[10px] rounded-full border"
-                  style={{
-                    borderColor: rule.ok ? "var(--olive)" : "var(--line)",
-                    background: rule.ok ? "var(--olive)" : "transparent",
-                  }}
-                />
-                {rule.label}
-              </li>
-            ))}
-          </ul>
+          </div>
         </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="pill-lg pill-solid pill-block"
-          style={{
-            position: "relative",
-            isolation: "isolate",
-            overflow: "hidden",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: "100%",
-            gap: "8px",
-            padding: "16px 24px",
-            border: `1px solid var(--accent-text)`,
-            borderRadius: "1000px",
-            background: "var(--accent-text)",
-            color: "var(--paper)",
-            font: "400 18px/1.3 ui-monospace, Menlo, Consolas, monospace",
-            letterSpacing: "0.08em",
-            textTransform: "uppercase",
-            textDecoration: "none",
-            cursor: "pointer",
-            transition: "color 0.2s",
-          }}
-        >
-          {loading ? "Creating..." : "Create account"}
-        </button>
-
-        <p className="text-[15px] text-center" style={{ color: "var(--ink-80)" }}>
-          Already have an account?{" "}
-          <Link href="/login" className="no-underline" style={{ color: "var(--accent-text)" }}>
-            Sign in
-          </Link>
-        </p>
-      </form>
+        <p>Multimodal document intelligence across text, tables and figures.</p>
+      </aside>
+      <main>
+        <form onSubmit={handleSubmit}>
+          <div className="mobile">
+            <Brand />
+          </div>
+          <header>
+            <h2>Create your account</h2>
+            <p>Start asking grounded questions across your PDFs.</p>
+          </header>
+          {error && (
+            <div role="alert" className="alert">
+              {error}
+            </div>
+          )}
+          <label>
+            Full name
+            <input
+              required
+              autoComplete="name"
+              placeholder="Your full name"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+            />
+          </label>
+          <label>
+            Email address
+            <input
+              required
+              autoComplete="email"
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </label>
+          <div>
+            <label htmlFor="password">Password</label>
+            <div className="secret">
+              <input
+                id="password"
+                required
+                autoComplete="new-password"
+                type={visible ? "text" : "password"}
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                aria-label={visible ? "Hide password" : "Show password"}
+                onClick={() => show(!visible)}
+              >
+                {visible ? <EyeOff /> : <Eye />}
+              </button>
+            </div>
+          </div>
+          <div className="rules">
+            {Object.values(checks).map((ok, i) => (
+              <span key={i} className={ok ? "ready" : ""}>
+                {ok ? <Check /> : <Circle />}
+                {
+                  [
+                    "8+ characters",
+                    "Uppercase letter",
+                    "Lowercase letter",
+                    "One number",
+                  ][i]
+                }
+              </span>
+            ))}
+          </div>
+          <label>
+            Confirm password
+            <input
+              required
+              type={visible ? "text" : "password"}
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              placeholder="Repeat your password"
+            />
+          </label>
+          <button className="primary" disabled={loading}>
+            {loading ? "Please wait…" : "Create account"}
+          </button>
+          <p className="center">
+            Already have an account? <Link href="/login">Sign in</Link>
+          </p>
+        </form>
+      </main>
     </div>
   );
 }

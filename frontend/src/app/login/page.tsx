@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Home } from "lucide-react";
+import { Check, Circle, Eye, EyeOff, FileText, Layers } from "lucide-react";
+import { Brand, studio } from "../Brand";
 import { getApiUrl, passwordTooLong, setAuth } from "@/lib/auth";
 import type { AuthResponse } from "@/types";
 
@@ -15,12 +16,18 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
 
   React.useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("logout") === "unconfirmed") {
-      setError("Signed out on this tab. The server could not confirm session revocation.");
+    if (
+      new URLSearchParams(window.location.search).get("logout") ===
+      "unconfirmed"
+    ) {
+      setError(
+        "Signed out on this tab. The server could not confirm session revocation.",
+      );
       window.history.replaceState(window.history.state, "", "/login");
     }
   }, []);
 
+  const [visible, show] = useState(false);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -36,7 +43,9 @@ export default function LoginPage() {
     }
 
     if (passwordTooLong(password)) {
-      setError("Password must be at most 72 UTF-8 bytes. Some characters use multiple bytes.");
+      setError(
+        "Password must be at most 72 UTF-8 bytes. Some characters use multiple bytes.",
+      );
       return;
     }
 
@@ -72,186 +81,80 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen grid grid-cols-1 md:grid-cols-11" style={{ background: "var(--paper)" }}>
-      {/* Left Panel — Orange Accent */}
-      <div
-        className="hidden md:flex md:col-span-5 flex-col justify-between gap-10 min-h-[460px] p-6"
-        style={{ background: "var(--accent)", color: "var(--paper)" }}
-      >
-        <div className="flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex items-center gap-2.5 no-underline" style={{ color: "var(--paper)" }}>
-            <span
-              className="inline-block w-5 h-6"
-              style={{
-                background: "var(--paper)",
-                clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
-              }}
-              aria-hidden="true"
-            />
-            <span className="font-semibold text-2xl tracking-[-0.045em]">smartdoc</span>
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] no-underline px-3 py-1.5 rounded-full border transition-opacity hover:opacity-85"
-            style={{
-              color: "var(--paper)",
-              borderColor: "color-mix(in srgb, var(--paper) 45%, transparent)",
-              fontFamily: "var(--mono)",
-            }}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Home
-          </Link>
-        </div>
-
-        <h3
-          className="font-medium tracking-[-0.04em] leading-[0.92]"
-          style={{ fontSize: "clamp(32px, 6vw, 56px)" }}
-        >
-          Your PDFs, answerable.
-        </h3>
-      </div>
-
-      {/* Right Panel — Form */}
-      <form
-        onSubmit={handleSubmit}
-        className="md:col-span-6 flex flex-col justify-center gap-[18px] px-6 py-8 sm:p-10"
-        style={{ background: "var(--paper)" }}
-      >
-        <div className="flex md:hidden items-center justify-between mb-2">
-          <Link href="/" className="inline-flex items-center gap-2 no-underline" style={{ color: "var(--ink)" }}>
-            <span
-              className="inline-block w-4 h-5"
-              style={{
-                background: "var(--accent)",
-                clipPath: "polygon(0 0, 62% 0, 100% 32%, 100% 100%, 0 100%)",
-              }}
-              aria-hidden="true"
-            />
-            <span className="font-semibold text-xl tracking-[-0.045em]">smartdoc</span>
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] no-underline px-3 py-1.5 rounded-full border"
-            style={{
-              color: "var(--ink)",
-              borderColor: "var(--line)",
-              fontFamily: "var(--mono)",
-            }}
-          >
-            <Home className="w-3.5 h-3.5" />
-            Home
-          </Link>
-        </div>
-        <h3 className="font-medium text-[30px] leading-[1] tracking-[-0.03em]" style={{ color: "var(--ink)" }}>
-          Sign in
-        </h3>
-
-        {error && (
-          <div
-            className="text-xs rounded px-3.5 py-2.5 border"
-            style={{
-              color: "var(--danger)",
-              background: "#FEF2F2",
-              borderColor: "#FECACA",
-            }}
-          >
-            {error}
+    <div className={studio + " account"}>
+      <aside>
+        <Brand />
+        <div>
+          <h1>Every answer anchored to the page it came from.</h1>
+          <div className="card sample">
+            <strong>
+              <FileText /> Attention_Is_All_You_Need.pdf
+            </strong>
+            <small>Page 3</small>
+            <blockquote>
+              “Scaled Dot-Product Attention computes the dot products of the
+              query with all keys, divides each by √d_k…”
+            </blockquote>
           </div>
-        )}
-
-        <div className="flex flex-col gap-2">
-          <label
-            htmlFor="email"
-            className="uppercase tracking-[0.08em] text-xs font-normal"
-            style={{
-              color: "var(--ink-80)",
-              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
-            }}
-          >
-            Email
-          </label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
-            className="h-[46px] px-[14px] border rounded-lg transition-colors"
-            style={{
-              borderColor: "var(--line)",
-              background: "var(--paper)",
-              color: "var(--ink)",
-              fontSize: "16px",
-            }}
-          />
         </div>
+        <p>Multimodal document intelligence across text, tables and figures.</p>
+      </aside>
+      <main>
+        <form onSubmit={handleSubmit}>
+          <div className="mobile">
+            <Brand />
+          </div>
+          <header>
+            <h2>Welcome back</h2>
+            <p>Sign in to continue to your SmartDoc workspace.</p>
+          </header>
+          {error && (
+            <div role="alert" className="alert">
+              {error}
+            </div>
+          )}
 
-        <div className="flex flex-col gap-2">
-          <label
-            htmlFor="password"
-            className="uppercase tracking-[0.08em] text-xs font-normal"
-            style={{
-              color: "var(--ink-80)",
-              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
-            }}
-          >
-            Password
+          <label>
+            Email address
+            <input
+              required
+              autoComplete="email"
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
           </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Your password"
-            className="h-[46px] px-[14px] border rounded-lg transition-colors"
-            style={{
-              borderColor: "var(--line)",
-              background: "var(--paper)",
-              color: "var(--ink)",
-              fontSize: "16px",
-            }}
-          />
-        </div>
+          <div>
+            <label htmlFor="password">Password</label>
+            <div className="secret">
+              <input
+                id="password"
+                required
+                autoComplete="current-password"
+                type={visible ? "text" : "password"}
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                aria-label={visible ? "Hide password" : "Show password"}
+                onClick={() => show(!visible)}
+              >
+                {visible ? <EyeOff /> : <Eye />}
+              </button>
+            </div>
+          </div>
 
-        <button
-          type="submit"
-          disabled={loading}
-          className="pill-lg pill-solid pill-block"
-          style={{
-            position: "relative",
-            isolation: "isolate",
-            overflow: "hidden",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: "100%",
-            gap: "8px",
-            padding: "16px 24px",
-            border: `1px solid var(--accent-text)`,
-            borderRadius: "1000px",
-            background: "var(--accent-text)",
-            color: "var(--paper)",
-            font: "400 18px/1.3 ui-monospace, Menlo, Consolas, monospace",
-            letterSpacing: "0.08em",
-            textTransform: "uppercase",
-            textDecoration: "none",
-            cursor: "pointer",
-            transition: "color 0.2s",
-          }}
-        >
-          {loading ? "Signing in..." : "Sign in"}
-        </button>
-
-        <p className="text-[15px] text-center" style={{ color: "var(--ink-80)" }}>
-          New here?{" "}
-          <Link href="/register" className="no-underline" style={{ color: "var(--accent-text)" }}>
-            Create an account
-          </Link>
-        </p>
-      </form>
+          <button className="primary" disabled={loading}>
+            {loading ? "Please wait…" : "Sign in"}
+          </button>
+          <p className="center">
+            New to SmartDoc? <Link href="/register">Create account</Link>
+          </p>
+        </form>
+      </main>
     </div>
   );
 }

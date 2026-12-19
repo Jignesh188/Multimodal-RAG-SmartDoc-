@@ -21,6 +21,7 @@ from app.models.schemas import (
     RetrievedChunkOut,
 )
 from app.services.embeddings import embedding_service
+from app.services.pdf_storage import unexpired, is_searchable
 
 logger = get_logger("rag_pipeline")
 
@@ -296,23 +297,42 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
 
     # 1. Embed query & search Pinecone
     logger.info("RAG query started | workspace=%s | top_k=%d | question=%s", req.workspace_id, req.top_k, req.question[:80])
-    query_vec = await embedding_service.embed_query(req.question)
-    matches = await pinecone_manager.query_vectors(
-        namespace=namespace,
-        query_vector=query_vec,
-        top_k=req.top_k,
-    )
+    # Filter before top-k so expired, deleted and uncommitted vectors cannot
+    # displace usable evidence. The namespace alone is insufficient during indexing.
+    owner = {"workspace_id": req.workspace_id, "user_id": user_id}
+    projection = {"status": 1, "searchable": 1, "embedded": 1, "published_page": 1}
+    sources = await db.sources.find({**owner, **unexpired()}, projection).to_list(None)
+    ready = [s["_id"] for s in sources if s["status"] == "indexed"]
+    partial = {s["_id"]: s for s in sources if s["status"] == "processing" and is_searchable(s)}
+    filters = [{"source_id": {"$in": ready[i:i+1000]}} for i in range(0, len(ready), 1000)]
+    filters.extend({"$and": [{"source_id": {"$eq": sid}}, {"chunk_index": {"$lt": doc["embedded"]}}]}
+                   for sid, doc in partial.items())
+    matches = []
+    if filters:
+        query_vec = await embedding_service.embed_query(req.question)
+        matches = await pinecone_manager.query_vectors(
+            namespace=namespace, query_vector=query_vec, top_k=req.top_k,
+            metadata_filter=filters[0] if len(filters) == 1 else {"$or": filters},
+        )
     logger.info("Pinecone returned %d matches", len(matches))
 
     # 2. Hydrate raw evidence from MongoDB Atlas
     parent_ids = [str(m.get("parent_id", "")) for m in matches if m.get("parent_id")]
     raw_by_parent: dict[str, dict[str, Any]] = {}
     if parent_ids:
+        current = await db.sources.find({
+            **owner, "_id": {"$in": [m.get("source_id") for m in matches]}, **unexpired(),
+        }, projection).to_list(None)
+        allowed = {s["_id"]: s for s in current if is_searchable(s)}
+        indexed = list(allowed)
         cursor = db["raw_evidence"].find(
-            {"parent_id": {"$in": parent_ids}, "workspace_id": req.workspace_id, "user_id": user_id}
+            {"parent_id": {"$in": parent_ids}, "workspace_id": req.workspace_id,
+             "user_id": user_id, "source_id": {"$in": indexed}}
         )
         async for doc in cursor:
-            raw_by_parent[doc["parent_id"]] = doc
+            live = allowed[doc["source_id"]]
+            if live["status"] == "indexed" or doc["chunk_index"] < live["embedded"]:
+                raw_by_parent[doc["parent_id"]] = doc
 
     retrieved_chunks: list[RetrievedChunkOut] = []
     citations: list[CitationOut] = []
@@ -321,7 +341,9 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
 
     for match in matches:
         parent_id = str(match.get("parent_id", ""))
-        raw = raw_by_parent.get(parent_id, {})
+        raw = raw_by_parent.get(parent_id)
+        if not raw or raw["source_id"] != match.get("source_id"):
+            continue
         kind = raw.get("kind", match.get("kind", "text"))
         if kind == "image":
             if images_in_context >= req.max_images:
@@ -396,6 +418,9 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
             "If the evidence does not contain the answer, state that clearly without fabricating facts. "
             f"{lang_instruction}"
         )
+        if partial:
+            system_prompt += (" Some PDFs are still indexing. Only use retrieved evidence. "
+                              "Avoid conclusions about unseen pages or the entire document.")
         user_prompt = (
             "RETRIEVED MULTIMODAL EVIDENCE:\n\n"
             + "\n\n---\n\n".join(context_blocks)
@@ -409,6 +434,9 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
         )
         answer_text = response.content.strip() if isinstance(response.content, str) else str(response.content)
 
+    if partial:
+        coverage = ", ".join(f"page {s['published_page']}" for s in partial.values())
+        answer_text = f"**Partial search** · Indexing continues. Searchable up to {coverage}.\n\n" + answer_text
     latency_ms = int((time.perf_counter() - start_total) * 1000)
     logger.info("RAG query complete | session=%s | latency_ms=%d", session_id, latency_ms)
 
@@ -429,6 +457,21 @@ async def execute_rag_query(req: ChatQueryRequest, user_id: str) -> ChatQueryRes
         "created_at": asst_now,
     }
     await db["chat_messages"].insert_one(asst_doc)
+    # An answer may finish after the expiry task has already removed the source.
+    if retrieved_chunks:
+        referenced = {chunk.source_id for chunk in retrieved_chunks}
+        active = await db.sources.distinct("_id", {
+            "_id": {"$in": list(referenced)}, "workspace_id": req.workspace_id,
+            "user_id": user_id, "status": {"$in": ["indexed", "processing"]}, **unexpired(),
+        })
+        missing = referenced.difference(active)
+        if missing:
+            expired = {"source_id": {"$in": list(missing)}}
+            await db.chat_messages.update_one(
+                {"_id": asst_msg_id}, {"$pull": {"retrieved_chunks": expired, "citations": expired}},
+            )
+            retrieved_chunks = [chunk for chunk in retrieved_chunks if chunk.source_id not in missing]
+            citations = [citation for citation in citations if citation.source_id not in missing]
     await db["chat_sessions"].update_one(
         {"_id": session_id},
         {"$set": {"updated_at": asst_now}},

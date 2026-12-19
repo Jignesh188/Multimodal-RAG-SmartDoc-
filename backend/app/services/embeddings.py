@@ -1,6 +1,12 @@
 from __future__ import annotations
 
 from typing import Literal
+from array import array
+import base64
+import sys
+import time
+
+from app.services.pdf_limits import reserve_calls, RetryLater
 
 from openai import AsyncOpenAI
 
@@ -8,6 +14,13 @@ from app.core.config import get_settings
 from app.core.logger import get_logger
 
 logger = get_logger("embeddings")
+
+
+def ordered_vectors(response, count):
+    data = sorted(response.data, key=lambda item: item.index)
+    if [item.index for item in data] != list(range(count)):
+        raise RuntimeError("Embedding batch did not match input indices")
+    return [item.embedding for item in data]
 
 
 class NvidiaEmbeddingService:
@@ -37,6 +50,31 @@ class NvidiaEmbeddingService:
     ) -> list[list[float]]:
         settings = get_settings()
         client = self._get_client()
+        if input_type == "passage":
+            await reserve_calls("embed", settings.PDF_EMBED_RPM)
+            start = time.monotonic()
+            # Avoid decimal JSON expansion and the SDK's nested automatic retries.
+            try:
+                response = await client.with_options(timeout=40, max_retries=0).embeddings.create(
+                    model=settings.NVIDIA_EMBED_MODEL, input=texts, encoding_format="base64",
+                    extra_body={"input_type": "passage", "truncate": "END"},
+                )
+            except Exception as exc:
+                if getattr(exc, "status_code", None) == 429:
+                    retry = exc.response.headers.get("retry-after", "")
+                    raise RetryLater(int(retry) if retry.isdigit() else 60) from None
+                raise
+            vectors = []
+            for item in ordered_vectors(response, len(texts)):
+                if isinstance(item, str):
+                    values = array("f")
+                    values.frombytes(base64.b64decode(item, validate=True))
+                    if sys.byteorder != "little":
+                        values.byteswap()
+                    item = values.tolist()
+                vectors.append(item)
+            logger.info("pdf embedding rows=%d seconds=%.3f", len(texts), time.monotonic() - start)
+            return vectors
         try:
             response = await client.embeddings.create(
                 model=settings.NVIDIA_EMBED_MODEL,
@@ -44,7 +82,7 @@ class NvidiaEmbeddingService:
                 encoding_format="float",
                 extra_body={"input_type": input_type, "truncate": "END"},
             )
-            vectors = [item.embedding for item in response.data]
+            vectors = ordered_vectors(response, len(texts))
             if vectors and not self._dimension:
                 self._dimension = len(vectors[0])
             return vectors
@@ -60,7 +98,7 @@ class NvidiaEmbeddingService:
                     input=texts,
                     encoding_format="float",
                 )
-                vectors = [item.embedding for item in response.data]
+                vectors = ordered_vectors(response, len(texts))
                 if vectors and not self._dimension:
                     self._dimension = len(vectors[0])
                 return vectors
@@ -82,7 +120,6 @@ class NvidiaEmbeddingService:
             batch = texts[i : i + batch_size]
             vectors = await self._embed_batch(batch, input_type="passage")
             all_vectors.extend(vectors)
-            logger.info("Embedded passage batch %d-%d (%d vectors)", i, i + len(batch), len(vectors))
 
         return all_vectors
 

@@ -28,24 +28,24 @@ export interface SourceItem {
   original_filename: string;
   file_size_bytes: number;
   page_count: number;
+  pages_read?: number;
+  chunks_processed?: number;
+  chunks_total?: number;
+  searchable?: boolean;
+  published_page?: number;
+  retry_at?: string | null;
   detected_language: string;
-  status: "pending" | "processing" | "indexed" | "failed";
+  status: "uploading" | "pending" | "processing" | "indexed" | "failed";
+  stage?: string | null;
+  progress_percent: number;
   error_message?: string | null;
+  warnings?: string[];
+  delete_at?: string | null;
   chunk_count: number;
   text_chunk_count: number;
   table_chunk_count: number;
   image_chunk_count: number;
   created_at: string;
-}
-
-export interface IngestionProgress {
-  id: string;
-  source_id: string;
-  workspace_id: string;
-  stage: string;
-  progress_percent: number;
-  message: string;
-  error_details?: string | null;
 }
 
 export interface RetrievedChunk {

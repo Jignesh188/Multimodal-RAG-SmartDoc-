@@ -240,6 +240,10 @@ export default function LandingPage() {
         </ol>
       </main>
 
+      <details className="mx-6 mb-10 border-t py-5" style={{borderColor:"var(--line)"}}>
+        <summary className="cursor-pointer font-medium">Which PDFs can I upload?</summary>
+        <p className="mt-3 max-w-2xl">Upload PDFs up to 4.5 MB each, with 20 MB across your account. There’s no page count limit. Documents and extracted evidence expire after seven days. Open a citation to check the original page.</p>
+      </details>
       {/* Footer */}
       <footer
         className="flex flex-col gap-[clamp(24px,5vw,56px)] px-[clamp(16px,4vw,32px)] py-12 border-t"

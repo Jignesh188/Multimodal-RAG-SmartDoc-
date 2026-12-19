@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -34,7 +34,9 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 1440
 
-    # Storage paths
+    CRON_SECRET: str = Field(default="", repr=False)
+
+    # Legacy storage paths
     UPLOAD_DIR: str = str(_RUNTIME_BASE / "uploads")
     EXTRACTED_IMAGES_DIR: str = str(_RUNTIME_BASE / "extracted_images")
     LOG_DIR: str = str(_RUNTIME_BASE / "logs")
@@ -65,9 +67,9 @@ class Settings(BaseSettings):
     PINECONE_DIMENSION: int = 0  # 0 = auto-detect from embedding output
 
     # Concurrency, Chunking & RAG Tuning
-    MAX_UPLOAD_SIZE_MB: int = 50
-    MAX_CONCURRENT_INGESTIONS: int = 3
-    MAX_CONCURRENT_IMAGE_CAPTIONS: int = 1
+    MAX_UPLOAD_SIZE_MB: int = Field(default=20, ge=1)
+    PDF_EMBED_RPM: int = Field(default=0, ge=0)
+    PDF_VISION_RPM: int = Field(default=20, ge=0)
     EMBEDDING_BATCH_SIZE: int = 32
     CHUNK_SIZE: int = 1000
     CHUNK_OVERLAP: int = 180

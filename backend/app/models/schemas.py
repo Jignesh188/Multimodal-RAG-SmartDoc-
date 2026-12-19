@@ -117,10 +117,20 @@ class SourceOut(BaseModel):
     original_filename: str
     file_size_bytes: int
     page_count: int = 0
+    pages_read: int = 0
+    chunks_processed: int = 0
+    chunks_total: int = 0
+    searchable: bool = False
+    published_page: int = 0
+    retry_at: Optional[datetime] = None
     content_hash: str
     detected_language: str = "en"
-    status: Literal["pending", "processing", "indexed", "failed"]
+    status: Literal["uploading", "pending", "processing", "indexed", "failed"]
+    stage: str | None = None
+    progress_percent: int = 0
     error_message: Optional[str] = None
+    warnings: list[str] = Field(default_factory=list)
+    delete_at: Optional[datetime] = None
     chunk_count: int = 0
     text_chunk_count: int = 0
     table_chunk_count: int = 0

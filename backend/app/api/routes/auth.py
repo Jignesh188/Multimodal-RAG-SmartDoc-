@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pymongo.errors import DuplicateKeyError
 
 from app.core.config import get_settings
+from app.services.pdf_storage import detach_workspace_pdfs
 from app.core.database import mongo_manager
 from app.core.logger import get_logger
 from app.core.rate_limit import enforce_rate_limit, rate_limit_ip
@@ -164,8 +165,9 @@ async def delete_my_account(current_user: dict[str, Any] = Depends(get_current_u
     await db[Collections.INGESTION_JOBS].delete_many({"user_id": user_id})
     await db[Collections.RAW_EVIDENCE].delete_many({"user_id": user_id})
     await db[Collections.DOCUMENT_CHUNKS].delete_many({"user_id": user_id})
-    await db[Collections.SOURCES].delete_many({"user_id": user_id})
-    await db[Collections.WORKSPACES].delete_many({"user_id": user_id})
+    await detach_workspace_pdfs(user_id)
+    await db.pdf_parts.delete_many({"user_id": user_id})
+    await db.pdf_images.delete_many({"user_id": user_id})
     await db[Collections.AUTH_SESSIONS].delete_many({"user_id": user_id})
     await db[Collections.USERS].delete_one({"_id": user_id})
 

@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.config import get_settings
+from app.services.pdf_storage import detach_workspace_pdfs, unexpired
 from app.core.database import mongo_manager
 from app.core.security import get_current_user
 from app.core.vector_store import pinecone_manager
@@ -60,7 +61,7 @@ async def list_workspaces(
     counts_by_ws: dict[str, int] = {}
     if ws_ids:
         agg = db["sources"].aggregate([
-            {"$match": {"workspace_id": {"$in": ws_ids}}},
+            {"$match": {"workspace_id": {"$in": ws_ids}, "user_id": current_user["_id"], **unexpired()}},
             {"$group": {"_id": "$workspace_id", "count": {"$sum": 1}}},
         ])
         async for row in agg:
@@ -105,8 +106,9 @@ async def delete_workspace(
 
     await pinecone_manager.delete_namespace(ws["pinecone_namespace"])
 
-    await db["workspaces"].delete_one({"_id": workspace_id, "user_id": current_user["_id"]})
-    await db["sources"].delete_many({"workspace_id": workspace_id})
+    await detach_workspace_pdfs(current_user["_id"], workspace_id)
+    await db.pdf_parts.delete_many({"workspace_id": workspace_id})
+    await db.pdf_images.delete_many({"workspace_id": workspace_id})
     await db["document_chunks"].delete_many({"workspace_id": workspace_id})
     await db["raw_evidence"].delete_many({"workspace_id": workspace_id})
     await db["ingestion_jobs"].delete_many({"workspace_id": workspace_id})

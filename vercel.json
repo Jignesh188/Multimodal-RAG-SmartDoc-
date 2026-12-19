@@ -4,7 +4,8 @@
     "backend": {
       "root": "backend",
       "framework": "fastapi",
-      "entrypoint": "app/main.py"
+      "entrypoint": "app/main.py",
+      "functions": { "**/*.py": { "maxDuration": 300 } }
     },
     "frontend": {
       "root": "frontend",
@@ -19,6 +20,7 @@
       ]
     }
   },
+  "crons": [{"path": "/api/v1/sources/maintenance", "schedule": "15 2 * * *"}],
   "rewrites": [
     {
       "source": "/api/(.*)",

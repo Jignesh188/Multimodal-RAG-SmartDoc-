@@ -24,7 +24,6 @@ class ChunkRecord:
     language: str
     token_estimate: int
     extracted_links: list[str] = field(default_factory=list)
-    image_path: str = ""
     image_hash: str = ""
 
 
@@ -36,6 +35,11 @@ def _stable_id(*parts: object) -> str:
 def normalize_unicode_nfc(text: str) -> str:
     """Normalizes Indic & multilingual Unicode scripts (e.g. Gujarati, Devanagari) to NFC."""
     return unicodedata.normalize("NFC", text).strip()
+
+
+def _links(piece: str, annotations: set[str]) -> list[str]:
+    urls = {u.rstrip(".,;") for u in URL_REGEX.findall(piece) if len(u) <= 2048}
+    return sorted(urls | annotations)[:50]
 
 
 def build_multimodal_chunks(
@@ -58,7 +62,14 @@ def build_multimodal_chunks(
     chunks: list[ChunkRecord] = []
     chunk_idx = 0
 
+    last_page = None
     for elem in elements:
+        if elem.page_number != last_page:
+            last_page = elem.page_number
+            page_start = chunk_idx
+        # Visible URLs belong to their own fragment. Preserve embedded PDF
+        # hyperlinks whose destination isn't present in the displayed text.
+        annotations = {link for link in elem.links if link not in elem.content}
         if elem.kind == "text":
             normalized = normalize_unicode_nfc(elem.content)
             if not normalized:
@@ -68,9 +79,8 @@ def build_multimodal_chunks(
                 piece_clean = piece.strip()
                 if not piece_clean:
                     continue
-                links = sorted(set(elem.links) | {u.rstrip(".,;") for u in URL_REGEX.findall(piece_clean)})
-                lang = detect_language_safe(piece_clean, default=elem.language)
-                parent_id = _stable_id(source_id, content_hash, "text", elem.page_number, chunk_idx)
+                links = _links(piece_clean, annotations)
+                parent_id = _stable_id(source_id, content_hash, "text", elem.page_number, chunk_idx - page_start)
                 chunks.append(
                     ChunkRecord(
                         parent_id=parent_id,
@@ -79,7 +89,7 @@ def build_multimodal_chunks(
                         chunk_index=chunk_idx,
                         text_for_embedding=piece_clean,
                         raw_content=piece_clean,
-                        language=lang,
+                        language=elem.language,
                         token_estimate=max(1, len(piece_clean) // 4),
                         extracted_links=links,
                     )
@@ -90,14 +100,18 @@ def build_multimodal_chunks(
             normalized = normalize_unicode_nfc(elem.content)
             if not normalized:
                 continue
-            # Keep compact tables whole; split oversized tables cleanly by lines
-            table_pieces = (
-                [normalized]
-                if len(normalized) <= settings.CHUNK_SIZE * 2
-                else splitter.split_text(normalized)
-            )
+            table_pieces = [normalized]
+            if len(normalized) > settings.CHUNK_SIZE * 2:
+                # Retain column labels on subsequent rows without duplicating
+                # the header in the first split or allowing oversized headers.
+                rows = normalized.split("\n", 2)
+                header = "\n".join(rows[:2])
+                if len(rows) == 3 and len(header) < settings.CHUNK_SIZE:
+                    table_pieces = [header + "\n" + body for body in splitter.split_text(rows[2])]
+                else:
+                    table_pieces = splitter.split_text(normalized)
             for piece in table_pieces:
-                parent_id = _stable_id(source_id, content_hash, "table", elem.page_number, chunk_idx)
+                parent_id = _stable_id(source_id, content_hash, "table", elem.page_number, chunk_idx - page_start)
                 chunks.append(
                     ChunkRecord(
                         parent_id=parent_id,
@@ -108,15 +122,13 @@ def build_multimodal_chunks(
                         raw_content=piece,
                         language=elem.language,
                         token_estimate=max(1, len(piece) // 4),
-                        extracted_links=elem.links,
+                        extracted_links=_links(piece, annotations),
                     )
                 )
                 chunk_idx += 1
 
         elif elem.kind == "image":
             caption = image_captions.get(elem.image_hash, "").strip()
-            if not caption:
-                caption = f"Visual figure or scanned content on page {elem.page_number}."
             parent_id = _stable_id(source_id, content_hash, "image", elem.page_number, elem.image_hash)
             chunks.append(
                 ChunkRecord(
@@ -124,11 +136,10 @@ def build_multimodal_chunks(
                     kind="image",
                     page_number=elem.page_number,
                     chunk_index=chunk_idx,
-                    text_for_embedding=f"Image description (Page {elem.page_number}): {caption}",
+                    text_for_embedding=f"Image description (Page {elem.page_number}): {caption}" if caption else "",
                     raw_content=caption,
                     language=detect_language_safe(caption, default="en"),
                     token_estimate=max(1, len(caption) // 4),
-                    image_path=elem.image_path,
                     image_hash=elem.image_hash,
                 )
             )

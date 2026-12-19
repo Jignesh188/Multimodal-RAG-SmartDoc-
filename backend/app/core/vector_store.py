@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
+import time
 from typing import Any, Optional
 
-from pinecone import Pinecone, ServerlessSpec
+from pinecone import Pinecone, ServerlessSpec, NotFoundException
 
 from app.core.config import get_settings
 from app.core.logger import get_logger
@@ -20,6 +23,8 @@ class PineconeManager:
     def __init__(self) -> None:
         self._pc: Optional[Pinecone] = None
         self._index: Any = None
+        self._writer: Any = None
+        self._init_lock = threading.RLock()
         self._dimension: Optional[int] = None
 
     def _get_client(self) -> Pinecone:
@@ -32,68 +37,89 @@ class PineconeManager:
 
     def ensure_index(self, dimension: int) -> Any:
         """Create or connect to the Pinecone Serverless index with the exact embedding dimension."""
-        settings = get_settings()
-        pc = self._get_client()
-        index_name = settings.PINECONE_INDEX_NAME
-
-        if self._index is not None:
+        with self._init_lock:
+            if self._index is None:
+                settings = get_settings()
+                pc = self._get_client()
+                name = settings.PINECONE_INDEX_NAME
+                try:
+                    desc = pc.describe_index(name)
+                except NotFoundException:
+                    if not dimension:
+                        raise  # Only create after observing a real embedding.
+                    pc.create_index(name=name, dimension=settings.PINECONE_DIMENSION or dimension,
+                                    metric="cosine", spec=ServerlessSpec(cloud=settings.PINECONE_CLOUD,
+                                                                         region=settings.PINECONE_REGION))
+                    desc = pc.describe_index(name)
+                self._dimension = int(desc.dimension)
+                self._host = desc.host
+                self._index = pc.Index(host=self._host)
+            if dimension and dimension != self._dimension:
+                raise ValueError("Embedding and Pinecone dimensions differ")
             return self._index
 
-        existing = [idx.name for idx in pc.list_indexes()]
-        if index_name not in existing:
-            target_dim = settings.PINECONE_DIMENSION or dimension
-            logger.info(
-                "Creating Pinecone serverless index name=%s dimension=%d cloud=%s region=%s",
-                index_name,
-                target_dim,
-                settings.PINECONE_CLOUD,
-                settings.PINECONE_REGION,
-            )
-            pc.create_index(
-                name=index_name,
-                dimension=target_dim,
-                metric="cosine",
-                spec=ServerlessSpec(
-                    cloud=settings.PINECONE_CLOUD,
-                    region=settings.PINECONE_REGION,
-                ),
-            )
-            self._dimension = target_dim
-        else:
-            desc = pc.describe_index(index_name)
-            self._dimension = int(desc.dimension)
-            if dimension and self._dimension != dimension:
-                logger.warning(
-                    "Pinecone index dimension=%d differs from embedding dimension=%d",
-                    self._dimension,
-                    dimension,
-                )
+    def _get_writer(self, dimension):
+        from pinecone.grpc import PineconeGRPC
 
-        self._index = pc.Index(index_name)
-        logger.info("Connected to Pinecone index=%s dimension=%s", index_name, self._dimension)
-        return self._index
+        with self._init_lock:
+            self.ensure_index(dimension)
+            if self._writer is None:
+                client = PineconeGRPC(api_key=get_settings().PINECONE_API_KEY)
+                self._writer = client.Index(host=self._host)
+            return self._writer
 
-    async def upsert_vectors(
-        self,
-        namespace: str,
-        vectors: list[dict[str, Any]],
-        batch_size: int = 100,
-    ) -> int:
-        """Upsert vectors in batches of 100 inside a thread executor to keep the event loop non-blocking."""
+    async def warm_writer(self):
+        """Overlap cold host discovery and TLS setup with parsing and embedding."""
+        if self._writer is not None or not self.is_configured():
+            return
+        try:
+            writer = await asyncio.to_thread(self._get_writer, 0)
+            await asyncio.to_thread(writer.grpc_server_on)
+        except Exception as exc:
+            # Best effort. The actual upsert validates dimension and handles retry.
+            logger.info("PDF connection deferred (%s)", type(exc).__name__)
+
+    async def upsert_vectors(self, namespace: str, vectors: list[dict[str, Any]], batch_size=64) -> int:
+        """One binary upsert for a normal checkpoint, with headroom below 2 MB."""
         if not vectors:
             return 0
+        started = time.monotonic()
+        index = await asyncio.to_thread(self._get_writer, len(vectors[0]["values"]))
+        batch, size = [], 0
 
-        dim = len(vectors[0]["values"])
-        index = await asyncio.to_thread(self.ensure_index, dim)
+        async def send(records):
+            response = await asyncio.to_thread(index.upsert, vectors=records, namespace=namespace, timeout=25)
+            if response.upserted_count != len(records):
+                raise RuntimeError("Incomplete vector upsert")
 
-        total_upserted = 0
-        for i in range(0, len(vectors), batch_size):
-            batch = vectors[i : i + batch_size]
-            await asyncio.to_thread(index.upsert, vectors=batch, namespace=namespace)
-            total_upserted += len(batch)
+        for record in vectors:
+            # Protobuf packed floats, small scalar metadata and envelope allowance.
+            length = len(record["values"]) * 4 + len(json.dumps(record["metadata"])) + 512
+            if batch and (size + length > 1_800_000 or len(batch) >= min(1000, batch_size)):
+                await send(batch)
+                batch, size = [], 0
+            if length > 1_800_000:
+                raise ValueError("Oversized vector")
+            batch.append(record)
+            size += length
+        if batch:
+            await send(batch)
+        logger.info("pdf upsert rows=%d seconds=%.3f", len(vectors), time.monotonic() - started)
+        return len(vectors)
 
-        logger.info("Pinecone upsert complete namespace=%s count=%d", namespace, total_upserted)
-        return total_upserted
+    async def visible(self, namespace, record):
+        """Check query visibility using an opaque parent ID, never document text."""
+        index = await asyncio.to_thread(self._get_writer, len(record["values"]))
+        for delay in (0, .3, 1, 2):
+            if delay:
+                await asyncio.sleep(delay)
+            result = await asyncio.to_thread(
+                index.query, namespace=namespace, vector=record["values"], top_k=1,
+                filter={"parent_id": {"$eq": record["metadata"]["parent_id"]}}, timeout=8,
+            )
+            if result.matches and result.matches[0].id == record["id"]:
+                return True
+        return False
 
     async def query_vectors(
         self,

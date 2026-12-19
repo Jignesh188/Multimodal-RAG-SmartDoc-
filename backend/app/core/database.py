@@ -34,7 +34,7 @@ class MongoManager:
         client = AsyncIOMotorClient(
             settings.MONGODB_URI,
             maxPoolSize=50,
-            minPoolSize=5,
+            minPoolSize=0,
             serverSelectionTimeoutMS=5000,
             uuidRepresentation="standard",
         )
@@ -75,7 +75,27 @@ class MongoManager:
                 name="ix_sources_user_ws_created",
             ),
             IndexModel([("status", ASCENDING)], name="ix_sources_status"),
+            IndexModel([("delete_at", ASCENDING)]),
+            IndexModel([("status", ASCENDING), ("updated_at", ASCENDING)]),
         ])
+
+        # Independent collections can be checked concurrently on cold starts.
+        await asyncio.gather(
+            db.pdf_cleanup.create_index("due"),
+            *(collection.create_indexes([
+                IndexModel([("source_id", ASCENDING)]),
+                IndexModel([("delete_at", ASCENDING)], expireAfterSeconds=0),
+            ]) for collection in (db.pdf_parts, db.pdf_images)),
+            db.pdf_retries.create_index("delete_at", expireAfterSeconds=0),
+            db.pdf_figures.create_indexes([
+                IndexModel([("source_id", ASCENDING)]),
+                IndexModel([("delete_at", ASCENDING)], expireAfterSeconds=0),
+            ]),
+            db.pdf_stage.create_indexes([
+                IndexModel([("source_id", ASCENDING), ("index", ASCENDING)], unique=True),
+                IndexModel([("delete_at", ASCENDING)], expireAfterSeconds=0),
+            ]),
+        )
 
         await db[Collections.DOCUMENT_CHUNKS].create_indexes([
             IndexModel([("pinecone_vector_id", ASCENDING)], unique=True, name="ux_chunks_vector_id"),
